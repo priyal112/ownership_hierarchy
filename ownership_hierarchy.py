@@ -12,7 +12,7 @@ This function does not depend on:
 
 import pandas as pd
 from pathlib import Path
-
+from itertools import combinations
 
 def load_source_file(file_path):
 
@@ -583,6 +583,104 @@ def detect_common_columns(source_tables):
 
 
 # =====================================================
+# Step 6 — Validate possible join keys
+# =====================================================
+
+
+def validate_common_columns(source_tables, common_columns):
+    """
+    Compare every possible pair of tables containing
+    the same column name.
+
+    This function only validates possible join keys
+    It does not join or modify source tables
+    """
+
+    print("\nCOMMON COLUMN VALIDATION")
+    print("========================")
+
+    join_key_results = []
+
+    for common_column in common_columns:
+
+        column_name = common_column["column"]
+        locations = common_column["locations"]
+
+        # Compare every possible pair of tables.
+        for first_location, second_location in combinations(
+            locations, 2
+        ):
+
+            first_table = first_location["table"]
+            second_table = second_location["table"]
+
+            first_column = first_location["column"]
+            second_column = second_location["column"]
+
+            first_data = source_tables[first_table][first_column]
+            second_data = source_tables[second_table][second_column]
+
+            first_values = first_data.dropna().astype(str).str.strip()
+            second_values = second_data.dropna().astype(str).str.strip()
+
+            first_set = set(first_values)
+            second_set = set(second_values)
+
+            first_duplicates = int(first_values.duplicated().sum())
+            second_duplicates = int(second_values.duplicated().sum())
+
+            first_missing = int(first_data.isna().sum())
+            second_missing = int(second_data.isna().sum())
+
+            matching_values = len(first_set.intersection(second_set))
+
+            # Determine the possible relationship type.
+            if first_missing > 0 or second_missing > 0:
+                status = "REVIEW - Missing values"
+
+            elif matching_values == 0:
+                status = "REVIEW - No matching values"
+
+            elif first_duplicates == 0 and second_duplicates == 0:
+                status = "POSSIBLE ONE-TO-ONE"
+
+            elif first_duplicates == 0 and second_duplicates > 0:
+                status = "POSSIBLE ONE-TO-MANY"
+
+            elif first_duplicates > 0 and second_duplicates == 0:
+                status = "POSSIBLE MANY-TO-ONE"
+
+            else:
+                status = "REVIEW - Duplicates in both tables"
+
+            result = {
+                "column": column_name,
+                "first_table": first_table,
+                "second_table": second_table,
+                "first_duplicates": first_duplicates,
+                "second_duplicates": second_duplicates,
+                "matching_values": matching_values,
+                "first_missing": first_missing,
+                "second_missing": second_missing,
+                "status": status
+            }
+
+            join_key_results.append(result)
+
+            print("\nCommon Column:", column_name)
+            print("Tables:", first_table, "<->", second_table)
+            print("Duplicates:", first_duplicates, "/", second_duplicates)
+            print("Matching Values:", matching_values)
+            print("Missing Values:", first_missing, "/", second_missing)
+            print("Status:", status)
+
+    return join_key_results
+
+
+
+
+
+# =====================================================
 # TESTING STEPS 
 # =====================================================
 
@@ -614,6 +712,11 @@ if __name__ == "__main__":
         )
 
         common_columns = detect_common_columns(source_tables)
+
+        join_key_results = validate_common_columns(
+            source_tables,
+            common_columns
+        )
 
         print("\nTOTAL FIELD SUGGESTIONS:",
               len(detected_fields))
