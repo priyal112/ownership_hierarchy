@@ -1,0 +1,12 @@
+[
+    {
+        "relationship_table": "Ownership_Relationships",
+        "percentage_table": "Ownership_Percentage",
+        "join_key": "Relationship_ID",
+        "matching_records": 3,
+        "missing_percentages": 27,
+        "percentage_records_without_relationship": 0,
+        "status": "NEEDS USER CONFIRMATION",
+        "user_decision": "ACCEPTED"
+    }
+]

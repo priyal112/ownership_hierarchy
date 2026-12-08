@@ -1915,6 +1915,691 @@ def get_approved_relationships(relationship_review):
 
     return approved_relationships
 
+# =====================================================
+# Step 13 — Normalize approved ownership data
+# =====================================================
+
+
+def classify_approved_relationships(approved_relationships):
+
+    entity_references = []
+    business_mappings = []
+
+    print("\n" + "=" * 60)
+    print("CLASSIFICATION OF APPROVED RELATIONSHIPS")
+    print("=" * 60)
+
+    for relationship in approved_relationships:
+
+        print("\nDEBUG - APPROVED RELATIONSHIP TYPE:")
+        print(relationship["review_id"])
+        print(relationship["relationship_type"])
+        print(relationship["source_table"])
+        print(relationship["target_table"])   
+
+        relationship_type = relationship["relationship_type"]
+
+        if relationship_type == "ENTITY MASTER REFERENCE":
+
+            entity_references.append(relationship)
+
+            classification = "ENTITY REFERENCE"
+
+        elif relationship_type == "SAME BUSINESS MEANING":
+
+            business_mappings.append(relationship)
+
+            classification = "BUSINESS FIELD MAPPING"
+
+        else:
+            classification = "NEEDS FURTHER REVIEW"
+
+        print(f"\nReview ID: {relationship['review_id']}")
+
+        print(
+            f"Source: {relationship['source_table']}."
+            f"{relationship['source_column']}"
+        )
+
+        print(
+            f"Target: {relationship['target_table']}."
+            f"{relationship['target_column']}"
+        )
+
+        print(f"Classification: {classification}")
+
+    print("\n" + "-" * 60)
+    print(f"Entity References: {len(entity_references)}")
+    print(f"Business Field Mappings: {len(business_mappings)}")
+
+    return entity_references, business_mappings
+
+# =====================================================
+# Step 13.2 — Identify and Approve the Actual Table Join
+# =====================================================
+
+def classify_relationship_percentage_join(
+    relationship_percentage_results,
+    previous_decisions
+):
+
+    approved_joins = []
+
+    print("\n" + "=" * 60)
+    print("ACTUAL TABLE JOIN REVIEW")
+    print("=" * 60)
+
+    for result in relationship_percentage_results:
+
+        relationship_table = result["relationship_table"]
+        percentage_table = result["percentage_table"]
+
+        current_join_key = (
+            relationship_table,
+            percentage_table,
+            "Relationship_ID"
+        )
+
+        # Restore the previous decision
+        current_decision = previous_decisions.get(
+            current_join_key,
+            "PENDING"
+        )
+
+        result["user_decision"] = current_decision
+
+        print(f"\nRelationship Table: {relationship_table}")
+        print(f"Percentage Table: {percentage_table}")
+        print("Join Key: Relationship_ID")
+
+        print(f"Matching Records: {result['matching_records']}")
+
+        print(
+            f"Missing Percentages After Join: "
+            f"{result['missing_percentages']}"
+        )
+
+        print(
+            f"Percentage Records Without Relationship: "
+            f"{result['percentage_records_without_relationship']}"
+        )
+
+        print(f"\nPreviously Saved Decision: {current_decision}")
+
+        print("\nChoose your decision:")
+        print("A - Accept Join")
+        print("R - Reject Join")
+        print("S - Keep Current Decision")
+
+        decision = input("Enter your choice: ").strip().upper()
+
+        if decision == "A":
+            result["user_decision"] = "ACCEPTED"
+
+        elif decision == "R":
+            result["user_decision"] = "REJECTED"
+
+        # S or another input keeps the previous decision
+
+        print(f"Final Join Decision: {result['user_decision']}")
+
+        if result["user_decision"] == "ACCEPTED":
+            approved_joins.append(result)
+
+    print("\n" + "-" * 60)
+
+    print(f"Total Actual Joins: {len(relationship_percentage_results)}")
+    print(f"Approved Joins: {len(approved_joins)}")
+
+    return approved_joins
+
+# =====================================================
+# Save Actual Table Join Decisions Permanently
+# =====================================================
+
+
+def save_relationship_join_decisions(relationship_percentage_results):
+
+    output_file = "relationship_join_decisions.json"
+
+    saved_joins = []
+
+    for result in relationship_percentage_results:
+
+        join_record = {
+            "relationship_table": result["relationship_table"],
+            "percentage_table": result["percentage_table"],
+            "join_key": "Relationship_ID",
+            "matching_records": result["matching_records"],
+            "missing_percentages": result["missing_percentages"],
+            "percentage_records_without_relationship":
+                result["percentage_records_without_relationship"],
+            "status": result["status"],
+            "user_decision": result["user_decision"]
+        }
+
+        saved_joins.append(join_record)
+
+    with open(output_file, "w", encoding="utf-8") as file:
+        json.dump(saved_joins, file, indent=4)
+
+    print("\nACTUAL TABLE JOIN DECISIONS SAVED")
+    print(f"File: {output_file}")
+    print(f"Total join decisions saved: {len(saved_joins)}")
+
+# =====================================================
+# Step 13.4 — Restore Previously Saved Actual Join Decisions
+# =====================================================
+
+
+def load_relationship_join_decisions():
+
+    input_file = "relationship_join_decisions.json"
+
+    if not Path(input_file).exists():
+        print("\nNo previous join decisions found.")
+        return {}
+
+    with open(input_file, "r", encoding="utf-8") as file:
+        saved_joins = json.load(file)
+
+    previous_decisions = {}
+
+    for record in saved_joins:
+
+        join_key = (
+            record["relationship_table"],
+            record["percentage_table"],
+            record["join_key"]
+        )
+
+        previous_decisions[join_key] = record["user_decision"]
+
+    print(
+        f"\nPrevious join decisions loaded: "
+        f"{len(previous_decisions)}"
+    )
+
+    return previous_decisions
+
+# =====================================================
+# Step 13.5 — Identify a complete ownership source
+# =====================================================
+
+def identify_complete_ownership_sources(source_tables, detected_fields):
+
+    print("\n" + "=" * 60)
+    print("COMPLETE OWNERSHIP SOURCE DISCOVERY")
+    print("=" * 60)
+
+    table_fields = {}
+
+    for field in detected_fields:
+        table_name = field["table"]
+        meaning = field["suggested_meaning"]
+
+        table_fields.setdefault(table_name, {})[meaning] = (
+            field["source_column"]
+        )
+
+    required_fields = {
+        "OWNER_ID",
+        "OWNED_ENTITY_ID",
+        "OWNERSHIP_PERCENTAGE"
+    }
+
+    complete_sources = []
+    incomplete_sources = []
+
+    for table_name, mappings in table_fields.items():
+
+        if not required_fields.issubset(mappings.keys()):
+            continue
+
+        dataframe = source_tables[table_name]
+
+        print(f"\nTable: {table_name}")
+
+        missing_summary = {}
+        source_columns = {}
+
+        for meaning in required_fields:
+
+            column = mappings[meaning]
+            source_columns[meaning] = column
+
+            missing_count = (
+                dataframe[column].isna()
+                | dataframe[column].astype(str).str.strip().eq("")
+            ).sum()
+
+            missing_summary[meaning] = int(missing_count)
+
+            print(
+                f"{meaning} -> {column} | "
+                f"Missing: {missing_count}"
+            )
+
+        total_missing = sum(missing_summary.values())
+
+        source_info = {
+            "table": table_name,
+            "source_columns": source_columns,
+            "total_records": len(dataframe),
+            "missing_summary": missing_summary
+        }
+
+        if total_missing == 0:
+            source_info["status"] = "COMPLETE"
+            complete_sources.append(source_info)
+
+            print("Status: COMPLETE OWNERSHIP SOURCE")
+
+        else:
+            source_info["status"] = "INCOMPLETE"
+            incomplete_sources.append(source_info)
+
+            print("Status: INCOMPLETE - DATA REVIEW REQUIRED")
+
+    print("\nDISCOVERY SUMMARY")
+    print("Complete Sources:", len(complete_sources))
+    print("Incomplete Sources:", len(incomplete_sources))
+
+    return complete_sources, incomplete_sources
+
+# =====================================================
+# Step 13.6 — Normalize the complete ownership source
+# =====================================================
+
+
+def normalize_ownership_data(source_tables, complete_sources):
+
+    print("\n" + "=" * 60)
+    print("OWNERSHIP DATA NORMALIZATION")
+    print("=" * 60)
+
+    normalized_datasets = []
+
+    for source in complete_sources:
+
+        table_name = source["table"]
+        dataframe = source_tables[table_name]
+        mappings = source["source_columns"]
+
+        # Select source columns dynamically.
+        normalized = dataframe[
+            [
+                mappings["OWNER_ID"],
+                mappings["OWNED_ENTITY_ID"],
+                mappings["OWNERSHIP_PERCENTAGE"]
+            ]
+        ].copy()
+
+        # Rename them to the common ownership structure.
+        normalized.columns = [
+            "Owner_ID",
+            "Owned_Entity_ID",
+            "Ownership_Percentage"
+        ]
+
+        # Add source information for traceability.
+        normalized["Source_Table"] = table_name
+
+        normalized_datasets.append(normalized)
+
+        print("\nSource Table:", table_name)
+        print("Normalized Records:", len(normalized))
+
+        print("\nNormalized Data:")
+        print(normalized.to_string(index=False))
+
+    return normalized_datasets
+
+# =====================================================
+# Step 13.7 — Combine Normalized Ownership Data
+# =====================================================
+
+
+def combine_normalized_ownership_data(normalized_datasets):
+
+    print("\n" + "=" * 60)
+    print("COMBINED OWNERSHIP DATASET")
+    print("=" * 60)
+
+    # Handle the case where no complete source was discovered.
+    if not normalized_datasets:
+        print("No complete ownership datasets available.")
+        return pd.DataFrame(
+            columns=[
+                "Owner_ID",
+                "Owned_Entity_ID",
+                "Ownership_Percentage",
+                "Source_Table"
+            ]
+        )
+
+    # Combine all normalized DataFrames into one.
+    combined_data = pd.concat(
+        normalized_datasets,
+        ignore_index=True
+    )
+
+    print("Total Combined Records:", len(combined_data))
+
+    print("\nCombined Ownership Data:")
+    print(combined_data.to_string(index=False))
+
+    return combined_data
+
+# =====================================================
+# Step 13.9 — Validate the combined ownership dataset
+# =====================================================
+
+
+def validate_combined_ownership_data(combined_data):
+
+    print("\n" + "=" * 60)
+    print("COMBINED OWNERSHIP DATA VALIDATION")
+    print("=" * 60)
+
+    if combined_data.empty:
+        print("No ownership records available for validation.")
+        return
+
+    # Check missing values in required columns.
+    required_columns = [
+        "Owner_ID",
+        "Owned_Entity_ID",
+        "Ownership_Percentage"
+    ]
+
+    for column in required_columns:
+        missing_count = combined_data[column].isna().sum()
+
+        print(f"{column} Missing Values: {missing_count}")
+
+    # Check whether ownership percentage is numeric.
+    percentage = pd.to_numeric(
+        combined_data["Ownership_Percentage"],
+        errors="coerce"
+    )
+
+    invalid_numeric = percentage.isna().sum()
+
+    # Check whether percentage is within 0 to 100.
+    out_of_range = (
+        (percentage < 0) | (percentage > 100)
+    ).sum()
+
+    print("\nPercentage Validation:")
+    print("Invalid Numeric Values:", invalid_numeric)
+    print("Out-of-Range Values:", out_of_range)
+
+    # Check self-ownership.
+    self_ownership = (
+        combined_data["Owner_ID"]
+        == combined_data["Owned_Entity_ID"]
+    ).sum()
+
+    print("\nSelf Ownership Records:", self_ownership)
+
+    # Check duplicate owner-owned entity pairs.
+    duplicate_pairs = combined_data.duplicated(
+        subset=["Owner_ID", "Owned_Entity_ID"],
+        keep=False
+    )
+
+    print("Duplicate Ownership Records:", duplicate_pairs.sum())
+
+    print("\nValidation Completed.")
+
+# =====================================================
+# Step 13.9 — Validate Entity Master References
+# =====================================================
+
+def validate_entity_master_references(
+    source_tables,
+    detected_fields,
+    combined_ownership_data
+):
+    """
+    Validate whether Owner_ID and Owned_Entity_ID
+    exist in the Entity Master data.
+    """
+
+    print("\n" + "=" * 60)
+    print("ENTITY MASTER REFERENCE VALIDATION")
+    print("=" * 60)
+
+    # Step 1: Find columns detected as ENTITY_ID
+    entity_id_fields = [
+        field for field in detected_fields
+        if field["suggested_meaning"] == "ENTITY_ID"
+    ]
+
+    if not entity_id_fields:
+        print("ERROR: No Entity Master ID column discovered.")
+        return None
+
+    # Step 2: Collect valid entity IDs
+    master_entity_ids = set()
+
+    for field in entity_id_fields:
+
+        table_name = field["table"]
+        column_name = field["source_column"]
+
+        df = source_tables[table_name]
+
+        values = (
+            df[column_name]
+            .dropna()
+            .astype(str)
+            .str.strip()
+        )
+
+        master_entity_ids.update(
+            value for value in values if value
+        )
+
+    # Step 3: Check Owner_ID references
+    unknown_owners = (
+        set(combined_ownership_data["Owner_ID"].dropna().astype(str))
+        - master_entity_ids
+    )
+
+    # Step 4: Check Owned_Entity_ID references
+    unknown_owned_entities = (
+        set(
+            combined_ownership_data["Owned_Entity_ID"]
+            .dropna()
+            .astype(str)
+        )
+        - master_entity_ids
+    )
+
+    # Step 5: Display results
+    print("\nMaster Entity IDs:", len(master_entity_ids))
+
+    print("\nOwner ID Validation:")
+    print("Unknown Owner IDs:", len(unknown_owners))
+    print("Unknown IDs:", sorted(unknown_owners))
+
+    print("\nOwned Entity ID Validation:")
+    print("Unknown Owned Entity IDs:", len(unknown_owned_entities))
+    print("Unknown IDs:", sorted(unknown_owned_entities))
+
+    if not unknown_owners and not unknown_owned_entities:
+        print("\nStatus: VALID - All references exist in Entity Master.")
+    else:
+        print("\nStatus: REVIEW - Unknown entity references found.")
+
+    return {
+        "master_entity_ids": master_entity_ids,
+        "unknown_owners": unknown_owners,
+        "unknown_owned_entities": unknown_owned_entities
+    }
+
+# =====================================================
+# Step 13.10 — Circular Ownership Validation
+# =====================================================
+
+
+def validate_circular_ownership(combined_ownership_data):
+
+    print("\n" + "=" * 60)
+    print("CIRCULAR OWNERSHIP VALIDATION")
+    print("=" * 60)
+
+    ownership_graph = {}
+
+    # Build ownership graph
+    for _, row in combined_ownership_data.iterrows():
+
+        owner = str(row["Owner_ID"]).strip()
+        owned = str(row["Owned_Entity_ID"]).strip()
+
+        if not owner or not owned:
+            continue
+
+        ownership_graph.setdefault(owner, []).append(owned)
+
+    visited = set()
+    active_path = []
+    active_set = set()
+    cycles = set()
+
+    def dfs(entity):
+
+        visited.add(entity)
+        active_path.append(entity)
+        active_set.add(entity)
+
+        for child in ownership_graph.get(entity, []):
+
+            if child in active_set:
+
+                cycle_start = active_path.index(child)
+                cycle = active_path[cycle_start:] + [child]
+
+                cycle_nodes = cycle[:-1]
+
+                rotations = [
+                    tuple(cycle_nodes[i:] + cycle_nodes[:i])
+                    for i in range(len(cycle_nodes))
+                ]
+
+                cycles.add(min(rotations))
+
+            elif child not in visited:
+                dfs(child)
+
+        active_path.pop()
+        active_set.remove(entity)
+
+    # Check every entity, including entities that only appear
+    # as owned entities and never appear as owners.
+    all_entities = set(ownership_graph)
+
+    for children in ownership_graph.values():
+        all_entities.update(children)
+
+    for entity in all_entities:
+        if entity not in visited:
+            dfs(entity)
+
+    print("Total Entities Checked:", len(all_entities))
+    print("Circular Ownership Cycles:", len(cycles))
+
+    if cycles:
+        print("\nDetected Cycles:")
+
+        for cycle in sorted(cycles):
+            print(" -> ".join(cycle + (cycle[0],)))
+
+        status = "REVIEW"
+
+    else:
+        print("\nStatus: VALID - No circular ownership detected.")
+        status = "VALID"
+
+    return {
+        "total_entities": len(all_entities),
+        "cycles": cycles,
+        "status": status
+    }
+
+# =====================================================
+# Step 13.11 — Ownership Percentage Aggregation Validation
+# =====================================================
+
+
+def validate_ownership_percentage_aggregation(combined_ownership_data):
+
+    print("\n" + "=" * 60)
+    print("OWNERSHIP PERCENTAGE AGGREGATION VALIDATION")
+    print("=" * 60)
+
+    # Step 1: Create a working copy
+    data = combined_ownership_data.copy()
+
+    # Step 2: Convert percentages into numeric values
+    data["Ownership_Percentage"] = pd.to_numeric(
+        data["Ownership_Percentage"],
+        errors="coerce"
+    )
+
+    # Step 3: Group ownership records by owned entity
+    aggregation = (
+        data.groupby("Owned_Entity_ID")
+        .agg(
+            Total_Ownership_Percentage=(
+                "Ownership_Percentage", "sum"
+            ),
+            Owner_Count=("Owner_ID", "nunique"),
+            Relationship_Count=("Owner_ID", "count")
+        )
+        .reset_index()
+    )
+
+    # Step 4: Classify percentage totals
+    aggregation["Status"] = aggregation[
+        "Total_Ownership_Percentage"
+    ].apply(
+        lambda percentage:
+            "REVIEW - Exceeds 100%"
+            if percentage > 100
+            else (
+                "REVIEW - Below 100%"
+                if percentage < 100
+                else "VALID - Totals 100%"
+            )
+    )
+
+    # Step 5: Display results
+    print("\nOwnership Percentage Summary:\n")
+
+    print(aggregation.to_string(index=False))
+
+    # Step 6: Overall summary
+    exceeds_100 = int(
+        (aggregation["Total_Ownership_Percentage"] > 100).sum()
+    )
+
+    equals_100 = int(
+        (aggregation["Total_Ownership_Percentage"] == 100).sum()
+    )
+
+    below_100 = int(
+        (aggregation["Total_Ownership_Percentage"] < 100).sum()
+    )
+
+    print("\nSUMMARY")
+    print("Entities Exceeding 100%:", exceeds_100)
+    print("Entities Equal to 100%:", equals_100)
+    print("Entities Below 100%:", below_100)
+
+    return aggregation
 
 # =====================================================
 # TESTING STEPS 
@@ -1939,6 +2624,42 @@ if __name__ == "__main__":
         # Detect possible ownership fields.
         detected_fields = detect_ownership_fields(
             source_tables
+        )
+
+        complete_ownership_sources, incomplete_ownership_sources = (
+            identify_complete_ownership_sources(
+                source_tables,
+                detected_fields
+            )
+        )
+
+        normalized_datasets = normalize_ownership_data(
+            source_tables,
+            complete_ownership_sources
+        )
+
+        combined_ownership_data = combine_normalized_ownership_data(
+            normalized_datasets
+        )
+
+        validate_combined_ownership_data(
+            combined_ownership_data
+        )
+
+        entity_reference_results = validate_entity_master_references(
+            source_tables,
+            detected_fields,
+            combined_ownership_data
+        )
+
+        circular_ownership_results = validate_circular_ownership(
+            combined_ownership_data
+        )
+
+        ownership_percentage_aggregation = (
+            validate_ownership_percentage_aggregation(
+                combined_ownership_data
+            )
         )
 
         # STEP 4: Validate detected ownership fields.
@@ -2006,6 +2727,48 @@ if __name__ == "__main__":
 
         approved_relationships = get_approved_relationships(
             relationship_review
+        )
+
+        entity_references, business_mappings = (
+            classify_approved_relationships(approved_relationships)
+        )
+
+        # Load previous join decisions
+        previous_join_decisions = load_relationship_join_decisions()
+
+        approved_joins = classify_relationship_percentage_join(
+            relationship_percentage_results,
+            previous_join_decisions
+        )
+
+        print("\n" + "=" * 60)
+        print("APPROVED JOIN DATA INSPECTION")
+        print("=" * 60)
+
+        for join in approved_joins:
+
+            print("\nRelationship Table:")
+            print(join["relationship_table"])
+
+            print("\nPercentage Table:")
+            print(join["percentage_table"])
+
+            print("\nJoined Data Columns:")
+            print(join["joined_data"].columns.tolist())
+
+            print("\nFirst 5 Joined Records:")
+            print(join["joined_data"].head())
+
+            print("\nMatched Records with Ownership Percentages:")
+
+            matched_records = join["joined_data"][
+                join["joined_data"]["Ownership_Percentage"].notna()
+            ]
+
+            print(matched_records)
+
+        save_relationship_join_decisions(
+            relationship_percentage_results
         )
 
         print("\nTOTAL FIELD SUGGESTIONS:",
