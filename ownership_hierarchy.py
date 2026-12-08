@@ -2602,6 +2602,404 @@ def validate_ownership_percentage_aggregation(combined_ownership_data):
     return aggregation
 
 # =====================================================
+# Step 13.13 — Identify Ownership Hierarchy Roots
+# =====================================================
+
+
+def identify_ownership_roots(combined_ownership_data):
+
+    print("\n" + "=" * 60)
+    print("OWNERSHIP HIERARCHY ROOT DISCOVERY")
+    print("=" * 60)
+
+    # Step 1: Get all owner IDs
+    owner_ids = set(
+        combined_ownership_data["Owner_ID"]
+        .dropna()
+        .astype(str)
+        .str.strip()
+    )
+
+    # Step 2: Get all owned entity IDs
+    owned_entity_ids = set(
+        combined_ownership_data["Owned_Entity_ID"]
+        .dropna()
+        .astype(str)
+        .str.strip()
+    )
+
+    # Step 3: Find entities that are owners
+    # but are never owned by another entity
+    root_entities = owner_ids - owned_entity_ids
+
+    # Step 4: Find entities that are only owned
+    # and never appear as owners
+    leaf_entities = owned_entity_ids - owner_ids
+
+    # Step 5: Find entities appearing in both sets
+    intermediate_entities = owner_ids & owned_entity_ids
+
+    # Step 6: Display results
+    print("\nRoot Entities:")
+    for entity in sorted(root_entities):
+        print(entity)
+
+    print("\nIntermediate Entities:")
+    for entity in sorted(intermediate_entities):
+        print(entity)
+
+    print("\nLeaf Entities:")
+    for entity in sorted(leaf_entities):
+        print(entity)
+
+    print("\nSUMMARY")
+    print("Root Entities:", len(root_entities))
+    print("Intermediate Entities:", len(intermediate_entities))
+    print("Leaf Entities:", len(leaf_entities))
+
+    return {
+        "root_entities": root_entities,
+        "intermediate_entities": intermediate_entities,
+        "leaf_entities": leaf_entities
+    }
+
+# =====================================================
+# Step 13.13 — Build Ownership Hierarchy Structure 
+# =====================================================
+
+
+def build_ownership_hierarchy(combined_ownership_data):
+
+    print("\n" + "=" * 60)
+    print("OWNERSHIP HIERARCHY STRUCTURE")
+    print("=" * 60)
+
+    # Step 1: Create a copy of normalized ownership data
+    hierarchy_data = combined_ownership_data.copy()
+
+    # Step 2: Rename columns into hierarchy terminology
+    hierarchy_data = hierarchy_data.rename(
+        columns={
+            "Owner_ID": "Parent_Entity_ID",
+            "Owned_Entity_ID": "Child_Entity_ID"
+        }
+    )
+
+    # Step 3: Keep the common hierarchy fields
+    hierarchy_data = hierarchy_data[
+        [
+            "Parent_Entity_ID",
+            "Child_Entity_ID",
+            "Ownership_Percentage",
+            "Source_Table"
+        ]
+    ]
+
+    # Step 4: Display the hierarchy relationships
+    print("\nParent-Child Relationships:\n")
+
+    print(hierarchy_data.to_string(index=False))
+
+    # Step 5: Display summary
+    print("\nHIERARCHY SUMMARY")
+
+    print(
+        "Total Relationships:",
+        len(hierarchy_data)
+    )
+
+    print(
+        "Unique Parent Entities:",
+        hierarchy_data["Parent_Entity_ID"].nunique()
+    )
+
+    print(
+        "Unique Child Entities:",
+        hierarchy_data["Child_Entity_ID"].nunique()
+    )
+
+    print("\nHierarchy Structure Created Successfully.")
+
+    return hierarchy_data
+
+# =====================================================
+# Step 13.14 — Build the Ownership Hierarchy Tree
+# =====================================================
+
+
+def build_ownership_tree(hierarchy_data):
+
+    print("\n" + "=" * 60)
+    print("OWNERSHIP HIERARCHY TREE")
+    print("=" * 60)
+
+    # Step 1: Create an empty dictionary
+    ownership_tree = {}
+
+    # Step 2: Read each parent-child relationship
+    for _, row in hierarchy_data.iterrows():
+
+        parent_id = row["Parent_Entity_ID"]
+        child_id = row["Child_Entity_ID"]
+        percentage = row["Ownership_Percentage"]
+
+        # Step 3: Create parent entry if it does not exist
+        if parent_id not in ownership_tree:
+            ownership_tree[parent_id] = []
+
+        # Step 4: Add child and ownership percentage
+        ownership_tree[parent_id].append({
+            "Child_Entity_ID": child_id,
+            "Ownership_Percentage": percentage
+        })
+
+    # Step 5: Display the tree
+    print("\nParent -> Child Relationships:\n")
+
+    for parent, children in ownership_tree.items():
+
+        print(f"\n{parent}")
+
+        for child in children:
+            print(
+                f"  |-- {child['Child_Entity_ID']} "
+                f"({child['Ownership_Percentage']}%)"
+            )
+
+    # Step 6: Return the hierarchy tree
+    print("\nOwnership Hierarchy Tree Created Successfully.")
+
+    return ownership_tree
+
+# =====================================================
+# Step 13.15 — Build the Reverse Ownership Mapping
+# =====================================================
+
+
+def build_reverse_ownership_mapping(hierarchy_data):
+
+    print("\n" + "=" * 60)
+    print("REVERSE OWNERSHIP MAPPING")
+    print("=" * 60)
+
+    # Step 1: Create an empty dictionary
+    reverse_mapping = {}
+
+    # Step 2: Read every ownership relationship
+    for _, row in hierarchy_data.iterrows():
+
+        parent_id = row["Parent_Entity_ID"]
+        child_id = row["Child_Entity_ID"]
+        percentage = row["Ownership_Percentage"]
+
+        # Step 3: Create child entry if it does not exist
+        if child_id not in reverse_mapping:
+            reverse_mapping[child_id] = []
+
+        # Step 4: Store the parent and ownership percentage
+        reverse_mapping[child_id].append({
+            "Parent_Entity_ID": parent_id,
+            "Ownership_Percentage": percentage
+        })
+
+    # Step 5: Display reverse ownership
+    print("\nChild -> Parent Relationships:\n")
+
+    for child, parents in reverse_mapping.items():
+
+        print(f"\n{child}")
+
+        for parent in parents:
+            print(
+                f"  <-- {parent['Parent_Entity_ID']} "
+                f"({parent['Ownership_Percentage']}%)"
+            )
+
+    print("\nReverse Ownership Mapping Created Successfully.")
+
+    return reverse_mapping
+
+# =====================================================
+# Step 13.17 — Build Entity-Level Ownership Summary 
+# =====================================================
+
+def build_entity_ownership_summary(
+    hierarchy_data,
+    ownership_tree,
+    reverse_mapping
+):
+
+    print("\n" + "=" * 60)
+    print("ENTITY-LEVEL OWNERSHIP SUMMARY")
+    print("=" * 60)
+
+    # Step 1: Collect every entity appearing in ownership data
+    all_entities = set(
+        hierarchy_data["Parent_Entity_ID"]
+    ) | set(
+        hierarchy_data["Child_Entity_ID"]
+    )
+
+    # Step 2: Create summary records
+    summary_records = []
+
+    for entity_id in sorted(all_entities):
+
+        # Find entities owned by this entity
+        children = ownership_tree.get(entity_id, [])
+
+        # Find direct owners of this entity
+        parents = reverse_mapping.get(entity_id, [])
+
+        # Step 3: Classify the entity
+        if parents and children:
+            classification = "INTERMEDIATE"
+
+        elif children and not parents:
+            classification = "ROOT"
+
+        elif parents and not children:
+            classification = "LEAF"
+
+        else:
+            classification = "STANDALONE"
+
+        # Step 4: Store entity summary
+        summary_records.append({
+            "Entity_ID": entity_id,
+            "Classification": classification,
+            "Parent_Count": len(parents),
+            "Child_Count": len(children),
+            "Parent_Entities": [
+                p["Parent_Entity_ID"] for p in parents
+            ],
+            "Child_Entities": [
+                c["Child_Entity_ID"] for c in children
+            ]
+        })
+
+    # Step 5: Convert records into a DataFrame
+    summary_df = pd.DataFrame(summary_records)
+
+    # Step 6: Display summary
+    print("\nEntity Ownership Summary:\n")
+
+    print(summary_df.to_string(index=False))
+
+    print("\nTotal Entities:", len(summary_df))
+
+    print("\nEntity-Level Ownership Summary Created Successfully.")
+
+    return summary_df
+
+# =====================================================
+# Step 13.17 — Build Complete Ownership Hierarchy Report
+# =====================================================
+
+
+def build_complete_ownership_report(
+    source_tables,
+    detected_fields,
+    entity_ownership_summary
+):
+
+    print("\n" + "=" * 60)
+    print("COMPLETE OWNERSHIP HIERARCHY REPORT")
+    print("=" * 60)
+
+    # Step 1: Find the Entity Master table
+    entity_master_fields = [
+        field for field in detected_fields
+        if field["suggested_meaning"] == "ENTITY_ID"
+    ]
+
+    if not entity_master_fields:
+        print("No Entity Master ID field found.")
+        return pd.DataFrame()
+
+    # Step 2: Select the first detected Entity ID source
+    master_field = entity_master_fields[0]
+
+    master_table = master_field["table"]
+    master_column = master_field["source_column"]
+
+    # Step 3: Get all entity IDs from Entity Master
+    master_df = source_tables[master_table]
+
+    all_entity_ids = (
+        master_df[master_column]
+        .dropna()
+        .astype(str)
+        .str.strip()
+    )
+
+    all_entity_ids = sorted(
+        set(entity_id for entity_id in all_entity_ids if entity_id)
+    )
+
+    # Step 4: Prepare ownership summary lookup
+    summary_lookup = entity_ownership_summary.set_index(
+        "Entity_ID"
+    ).to_dict("index")
+
+    # Step 5: Build report for every master entity
+    report_records = []
+
+    for entity_id in all_entity_ids:
+
+        if entity_id in summary_lookup:
+
+            entity_info = summary_lookup[entity_id]
+
+            classification = entity_info["Classification"]
+            parent_count = entity_info["Parent_Count"]
+            child_count = entity_info["Child_Count"]
+            parents = entity_info["Parent_Entities"]
+            children = entity_info["Child_Entities"]
+
+        else:
+
+            classification = "STANDALONE"
+            parent_count = 0
+            child_count = 0
+            parents = []
+            children = []
+
+        report_records.append({
+            "Entity_ID": entity_id,
+            "Classification": classification,
+            "Parent_Count": parent_count,
+            "Child_Count": child_count,
+            "Parent_Entities": parents,
+            "Child_Entities": children
+        })
+
+    # Step 6: Convert into DataFrame
+    complete_report = pd.DataFrame(report_records)
+
+    # Step 7: Display report
+    print("\nComplete Ownership Report:\n")
+
+    print(complete_report.to_string(index=False))
+
+    print("\nTotal Master Entities:", len(complete_report))
+
+    print(
+        "Entities in Ownership Hierarchy:",
+        len(entity_ownership_summary)
+    )
+
+    print(
+        "Standalone Entities:",
+        (complete_report["Classification"] == "STANDALONE").sum()
+    )
+
+    print("\nComplete Ownership Report Created Successfully.")
+
+    return complete_report
+
+
+# =====================================================
 # TESTING STEPS 
 # =====================================================
 
@@ -2624,42 +3022,6 @@ if __name__ == "__main__":
         # Detect possible ownership fields.
         detected_fields = detect_ownership_fields(
             source_tables
-        )
-
-        complete_ownership_sources, incomplete_ownership_sources = (
-            identify_complete_ownership_sources(
-                source_tables,
-                detected_fields
-            )
-        )
-
-        normalized_datasets = normalize_ownership_data(
-            source_tables,
-            complete_ownership_sources
-        )
-
-        combined_ownership_data = combine_normalized_ownership_data(
-            normalized_datasets
-        )
-
-        validate_combined_ownership_data(
-            combined_ownership_data
-        )
-
-        entity_reference_results = validate_entity_master_references(
-            source_tables,
-            detected_fields,
-            combined_ownership_data
-        )
-
-        circular_ownership_results = validate_circular_ownership(
-            combined_ownership_data
-        )
-
-        ownership_percentage_aggregation = (
-            validate_ownership_percentage_aggregation(
-                combined_ownership_data
-            )
         )
 
         # STEP 4: Validate detected ownership fields.
@@ -2739,6 +3101,70 @@ if __name__ == "__main__":
         approved_joins = classify_relationship_percentage_join(
             relationship_percentage_results,
             previous_join_decisions
+        )
+
+        complete_ownership_sources, incomplete_ownership_sources = (
+            identify_complete_ownership_sources(
+                source_tables,
+                detected_fields
+            )
+        )
+
+        normalized_datasets = normalize_ownership_data(
+            source_tables,
+            complete_ownership_sources
+        )
+
+        combined_ownership_data = combine_normalized_ownership_data(
+            normalized_datasets
+        )
+
+        validate_combined_ownership_data(
+            combined_ownership_data
+        )
+
+        entity_reference_results = validate_entity_master_references(
+            source_tables,
+            detected_fields,
+            combined_ownership_data
+        )
+
+        circular_ownership_results = validate_circular_ownership(
+            combined_ownership_data
+        )
+
+        ownership_percentage_aggregation = (
+            validate_ownership_percentage_aggregation(
+                combined_ownership_data
+            )
+        )
+
+        ownership_root_results = identify_ownership_roots(
+            combined_ownership_data
+        )
+
+        ownership_hierarchy_data = build_ownership_hierarchy(
+            combined_ownership_data
+        ) 
+
+        ownership_tree = build_ownership_tree(
+            ownership_hierarchy_data
+        )
+
+        reverse_ownership_mapping = build_reverse_ownership_mapping(
+            ownership_hierarchy_data
+        )
+
+        entity_ownership_summary = build_entity_ownership_summary(
+            ownership_hierarchy_data,
+            ownership_tree,
+            reverse_ownership_mapping
+        )
+
+        complete_ownership_report = build_complete_ownership_report(
+            source_tables,
+            detected_fields,
+            entity_ownership_summary
         )
 
         print("\n" + "=" * 60)
