@@ -13,6 +13,7 @@ This function does not depend on:
 import pandas as pd
 from pathlib import Path
 from itertools import combinations
+import json
 
 def load_source_file(file_path):
 
@@ -205,7 +206,11 @@ def detect_ownership_fields(source_tables):
             "company_name",
             "party_name",
             "organization_name"
-        ]
+        ],
+
+        "RELATIONSHIP_ID": [
+            "relationship_id"
+        ],
     }
 
     detected_fields = []
@@ -676,9 +681,1088 @@ def validate_common_columns(source_tables, common_columns):
 
     return join_key_results
 
+# =====================================================
+# Step 7 — Build dynamic table relationship suggestions
+# =====================================================
+
+def suggest_table_relationships(join_key_results):
+    """
+    Generate possible table relationship suggestions
+    from the common-column validation results
+
+    Suggestions are not automatically approved
+    """
+
+    print("\nDYNAMIC TABLE RELATIONSHIP SUGGESTIONS")
+    print("======================================")
+
+    relationship_suggestions = []
+
+    for result in join_key_results:
+
+        column_name = result["column"]
+
+        # Only consider columns that look like identifiers
+        identifier_words = [
+            "id",
+            "code",
+            "key",
+            "number"
+        ]
+
+        column_parts = column_name.lower().split("_")
+
+        is_identifier = any(
+            word in column_parts
+            for word in identifier_words
+        )
+
+        if not is_identifier:
+            continue
+
+        # Ignore columns with no matching values
+        if result["matching_values"] == 0:
+            continue
+
+        first_table = result["first_table"]
+        second_table = result["second_table"]
+
+        # Determine the review status
+        if (
+            result["first_duplicates"] == 0
+            and result["second_duplicates"] == 0
+            and result["first_missing"] == 0
+            and result["second_missing"] == 0
+        ):
+            status = "Suggested - Needs user confirmation"
+
+        else:
+            status = "Review - Possible relationship"
+
+        suggestion = {
+            "left_table": first_table,
+            "left_column": column_name,
+            "right_table": second_table,
+            "right_column": column_name,
+            "matching_values": result["matching_values"],
+            "status": status
+        }
+
+        relationship_suggestions.append(suggestion)
+
+        print("\nSuggested Relationship:")
+        print(
+            first_table + "." + column_name
+            + "  --->  "
+            + second_table + "." + column_name
+        )
+        print("Matching Values:", result["matching_values"])
+        print("Status:", status)
+
+    if not relationship_suggestions:
+        print("\nNo possible table relationships found.")
+
+    return relationship_suggestions
+
+
+# =====================================================
+# Step 8 — Semantic Relationship Discovery 
+# =====================================================
+
+
+def discover_semantic_relationships(source_tables, detected_fields):
+    """
+    Discover possible relationships using business meanings
+    detected in Step 3, even when source column names differ
+
+    This function only suggests relationships
+    It does not join or modify source data
+    """
+
+    print("\nSEMANTIC RELATIONSHIP DISCOVERY")
+    print("================================")
+
+    semantic_results = []
+
+    # These fields can reference an entity master
+    entity_reference_fields = [
+        "OWNER_ID",
+        "OWNED_ENTITY_ID"
+    ]
+
+    # These fields can be compared with the same meaning
+    comparable_fields = [
+        "OWNER_ID",
+        "OWNED_ENTITY_ID",
+        "ENTITY_ID"
+    ]
+
+    # Compare every pair of detected fields
+    for i in range(len(detected_fields)):
+
+        first = detected_fields[i]
+
+        for j in range(i + 1, len(detected_fields)):
+
+            second = detected_fields[j]
+
+            # A table should not be compared with itself
+            if first["table"] == second["table"]:
+                continue
+
+            first_meaning = first["suggested_meaning"]
+            second_meaning = second["suggested_meaning"]
+
+            relationship_type = None
+
+            # Same business meaning.
+            if (
+                first_meaning == second_meaning
+                and first_meaning in comparable_fields
+            ):
+                relationship_type = "SAME BUSINESS MEANING"
+
+            # Owner/owned ID references Entity ID.
+            elif (
+                first_meaning in entity_reference_fields
+                and second_meaning == "ENTITY_ID"
+            ):
+                relationship_type = "ENTITY MASTER REFERENCE"
+
+            elif (
+                second_meaning in entity_reference_fields
+                and first_meaning == "ENTITY_ID"
+            ):
+                relationship_type = "ENTITY MASTER REFERENCE"
+
+            # Skip unrelated field meanings
+            if relationship_type is None:
+                continue
+
+            first_table = first["table"]
+            second_table = second["table"]
+
+            first_column = first["source_column"]
+            second_column = second["source_column"]
+
+            first_data = source_tables[first_table][first_column]
+            second_data = source_tables[second_table][second_column]
+
+            # Convert values to strings for comparison
+            first_values = set(
+                first_data.dropna().astype(str).str.strip()
+            )
+
+            second_values = set(
+                second_data.dropna().astype(str).str.strip()
+            )
+
+            matching_values = first_values.intersection(
+                second_values
+            )
+
+            if len(matching_values) == 0:
+                continue
+
+            result = {
+                "first_table": first_table,
+                "first_column": first_column,
+                "first_meaning": first_meaning,
+                "second_table": second_table,
+                "second_column": second_column,
+                "second_meaning": second_meaning,
+                "relationship_type": relationship_type,
+                "matching_values": len(matching_values),
+                "status": "Needs user confirmation"
+            }
+
+            semantic_results.append(result)
+
+            print("\nPossible Semantic Relationship:")
+            print(
+                first_table + "." + str(first_column)
+                + " [" + first_meaning + "]"
+            )
+            print(
+                "  <--> "
+                + second_table + "." + str(second_column)
+                + " [" + second_meaning + "]"
+            )
+            print("Relationship Type:", relationship_type)
+            print("Matching Values:", len(matching_values))
+            print("Status:", result["status"])
+
+    if not semantic_results:
+        print("\nNo semantic relationships discovered.")
+
+    return semantic_results
+
+# =====================================================
+# Step 9 — Relationship Review Dataset
+# =====================================================
 
 
 
+def build_relationship_review(source_tables, semantic_results):
+    """
+    Build a structured review dataset for discovered
+    semantic relationships.
+    """
+
+    print("\nRELATIONSHIP REVIEW DATASET")
+    print("===========================")
+
+    review_records = []
+
+    for relationship in semantic_results:
+
+        first_table = relationship["first_table"]
+        second_table = relationship["second_table"]
+
+        first_column = relationship["first_column"]
+        second_column = relationship["second_column"]
+
+        first_data = source_tables[first_table][first_column]
+        second_data = source_tables[second_table][second_column]
+
+        # Remove missing values and normalize values for comparison
+        first_values = first_data.dropna().astype(str).str.strip()
+        second_values = second_data.dropna().astype(str).str.strip()
+
+        first_set = set(first_values)
+        second_set = set(second_values)
+
+        matching_values = first_set.intersection(second_set)
+
+        unmatched_first = first_set - second_set
+        unmatched_second = second_set - first_set
+
+        first_duplicates = int(first_values.duplicated().sum())
+        second_duplicates = int(second_values.duplicated().sum())
+
+        first_missing = int(first_data.isna().sum())
+        second_missing = int(second_data.isna().sum())
+
+        # Determine cardinality using matching values only
+        matched_first = first_values[
+            first_values.isin(matching_values)
+        ]
+
+        matched_second = second_values[
+            second_values.isin(matching_values)
+        ]
+
+        first_matched_duplicates = int(
+            matched_first.duplicated().sum()
+        )
+
+        second_matched_duplicates = int(
+            matched_second.duplicated().sum()
+        )
+
+        if first_matched_duplicates == 0 and second_matched_duplicates == 0:
+            cardinality = "Possible one-to-one"
+
+        elif first_matched_duplicates == 0:
+            cardinality = "Possible one-to-many"
+
+        elif second_matched_duplicates == 0:
+            cardinality = "Possible many-to-one"
+
+        else:
+            cardinality = "Possible many-to-many"
+
+        
+        # Determine review status separately from cardinality.
+
+        if len(matching_values) == 0:
+
+            review_status = "REVIEW - No matching values"
+
+        elif first_missing > 0 or second_missing > 0:
+
+            review_status = "REVIEW - Missing values"
+
+        elif (
+            relationship["relationship_type"] == "ENTITY MASTER REFERENCE"
+            and len(unmatched_second) > 0
+        ):
+
+            review_status = "REVIEW - Unmatched entity references"
+
+        else:
+
+            review_status = "NEEDS USER CONFIRMATION"
+
+        # IMPORTANT: Create one review record
+        record = {
+            "source_table": first_table,
+            "source_column": first_column,
+            "target_table": second_table,
+            "target_column": second_column,
+            "relationship_type": relationship["relationship_type"],
+            "matching_values": len(matching_values),
+            "source_missing": first_missing,
+            "target_missing": second_missing,
+            "source_duplicates": first_duplicates,
+            "target_duplicates": second_duplicates,
+            "unmatched_source_values": len(unmatched_first),
+            "unmatched_target_values": len(unmatched_second),
+            "possible_cardinality": cardinality,
+            "review_status": review_status,
+            "user_decision": "PENDING"
+        }
+
+        # IMPORTANT: Save the record in the list
+        review_records.append(record)
+
+    # Display all review records
+    for index, record in enumerate(review_records, start=1):
+
+        print("\nReview Record:", index)
+
+        print(
+            "Source:",
+            record["source_table"],
+            ".",
+            record["source_column"],
+            sep=""
+        )
+
+        print(
+            "Target:",
+            record["target_table"],
+            ".",
+            record["target_column"],
+            sep=""
+        )
+
+        print("Relationship Type:", record["relationship_type"])
+        print("Matching Values:", record["matching_values"])
+
+        print("Source Missing:", record["source_missing"])
+        print("Target Missing:", record["target_missing"])
+
+        print("Source Duplicates:", record["source_duplicates"])
+        print("Target Duplicates:", record["target_duplicates"])
+
+        print("Unmatched Source Values:", record["unmatched_source_values"])
+        print("Unmatched Target Values:", record["unmatched_target_values"])
+
+        print("Possible Cardinality:", record["possible_cardinality"])
+        print("Review Status:", record["review_status"])
+        print("User Decision:", record["user_decision"])
+
+    return review_records
+
+# =====================================================
+# Step 10 — Detect Duplicate Ownership Relationships
+# =====================================================
+
+
+def detect_duplicate_ownership_relationships(source_tables, detected_fields):
+    """
+    Detect duplicate owner-to-owned entity pairs.
+
+    Multiple owners for one entity are valid.
+    The same owner-to-owned pair appearing more than once
+    is flagged for review.
+    """
+
+    print("\nDUPLICATE OWNERSHIP VALIDATION")
+    print("==============================")
+
+    duplicate_results = []
+
+    # Group detected ownership columns by source table
+    table_columns = {}
+
+    for field in detected_fields:
+
+        table_name = field["table"]
+        meaning = field["suggested_meaning"]
+        column_name = field["source_column"]
+
+        if meaning in ["OWNER_ID", "OWNED_ENTITY_ID"]:
+
+            if table_name not in table_columns:
+                table_columns[table_name] = {}
+
+            table_columns[table_name][meaning] = column_name
+
+    # Check tables containing both required fields
+    for table_name, columns in table_columns.items():
+
+        if (
+            "OWNER_ID" not in columns
+            or "OWNED_ENTITY_ID" not in columns
+        ):
+            continue
+
+        owner_column = columns["OWNER_ID"]
+        owned_column = columns["OWNED_ENTITY_ID"]
+
+        data = source_tables[table_name]
+
+        # Keep rows where both identifiers are available
+        valid_rows = data[
+            data[owner_column].notna()
+            & data[owned_column].notna()
+        ].copy()
+
+        # Normalize identifiers for comparison
+        valid_rows[owner_column] = (
+            valid_rows[owner_column].astype(str).str.strip()
+        )
+
+        valid_rows[owned_column] = (
+            valid_rows[owned_column].astype(str).str.strip()
+        )
+
+        # Find repeated owner-to-owned pairs
+        duplicate_mask = valid_rows.duplicated(
+            subset=[owner_column, owned_column],
+            keep=False
+        )
+
+        duplicates = valid_rows[duplicate_mask]
+
+        if not duplicates.empty:
+
+            print("\nDuplicate Owner-Entity Pairs:")
+
+            duplicate_pairs = duplicates[
+                [owner_column, owned_column]
+            ].drop_duplicates()
+
+            print(duplicate_pairs.to_string(index=False))
+
+        result = {
+            "table": table_name,
+            "owner_column": owner_column,
+            "owned_column": owned_column,
+            "duplicate_count": int(
+                valid_rows.duplicated(
+                    subset=[owner_column, owned_column],
+                    keep="first"
+                ).sum()
+            ),
+            "status": (
+                "REVIEW - Duplicate ownership pairs found"
+                if not duplicates.empty
+                else "VALID - No duplicate ownership pairs"
+            )
+        }
+
+        duplicate_results.append(result)
+
+        print("\nTable:", table_name)
+        print("Owner Column:", owner_column)
+        print("Owned Entity Column:", owned_column)
+        print("Duplicate Pairs:", result["duplicate_count"])
+        print("Status:", result["status"])
+
+    return duplicate_results
+
+# =====================================================
+# Step 10.2 — Ownership Percentage Validation
+# =====================================================
+
+
+def validate_ownership_percentages(source_tables, detected_fields):
+    """
+    Validate ownership percentage columns dynamically
+
+    Checks:
+    1. Missing values
+    2. Non-numeric values
+    3. Values below 0 or above 100
+    4. Valid percentage values
+    """
+
+    print("\nOWNERSHIP PERCENTAGE VALIDATION")
+    print("================================")
+
+    percentage_results = []
+
+    # Discover percentage columns from detected field suggestions
+    for field in detected_fields:
+
+        if field["suggested_meaning"] != "OWNERSHIP_PERCENTAGE":
+            continue
+
+        table_name = field["table"]
+        column_name = field["source_column"]
+
+        data = source_tables[table_name]
+        percentage_data = data[column_name]
+
+        # Treat empty strings and nulls as missing
+        missing_mask = (
+            percentage_data.isna()
+            | percentage_data.astype(str).str.strip().eq("")
+        )
+
+        # Convert values to numeric for validation
+        numeric_values = pd.to_numeric(
+            percentage_data.where(~missing_mask),
+            errors="coerce"
+        )
+
+        # Identify non-numeric values
+        non_numeric_mask = (
+            ~missing_mask & numeric_values.isna()
+        )
+
+        # Identify values outside the valid range
+        out_of_range_mask = (
+            numeric_values.notna()
+            & (
+                (numeric_values < 0)
+                | (numeric_values > 100)
+            )
+        )
+
+        # Count valid values
+        valid_mask = (
+            numeric_values.notna()
+            & ~out_of_range_mask
+        )
+
+        missing_count = int(missing_mask.sum())
+        non_numeric_count = int(non_numeric_mask.sum())
+        out_of_range_count = int(out_of_range_mask.sum())
+        valid_count = int(valid_mask.sum())
+
+        # Determine validation status
+        if (
+            missing_count > 0
+            or non_numeric_count > 0
+            or out_of_range_count > 0
+        ):
+            status = "REVIEW - Percentage data issues"
+        else:
+            status = "VALID - Percentage values"
+
+        # Store validation result
+        result = {
+            "table": table_name,
+            "column": column_name,
+            "total_records": len(percentage_data),
+            "valid_values": valid_count,
+            "missing_values": missing_count,
+            "non_numeric_values": non_numeric_count,
+            "out_of_range_values": out_of_range_count,
+            "status": status
+        }
+
+        percentage_results.append(result)
+
+        # Display validation result
+        print("\nTable:", table_name)
+        print("Column:", column_name)
+        print("Total Records:", len(percentage_data))
+        print("Valid Values:", valid_count)
+        print("Missing Values:", missing_count)
+        print("Non-Numeric Values:", non_numeric_count)
+        print("Out-of-Range Values:", out_of_range_count)
+        print("Status:", status)
+
+    return percentage_results
+
+# =====================================================
+# 
+# =====================================================
+
+
+def build_relationship_percentage_review(source_tables, detected_fields):
+    """
+    Connect ownership relationship records with separately stored
+    ownership percentages using RELATIONSHIP_ID.
+    """
+
+    print("\nRELATIONSHIP PERCENTAGE JOIN REVIEW")
+    print("===================================")
+
+    # Store detected columns by table and business meaning.
+    table_fields = {}
+
+    for field in detected_fields:
+        table_name = field["table"]
+        meaning = field["suggested_meaning"]
+        column_name = field["source_column"]
+
+        if table_name not in table_fields:
+            table_fields[table_name] = {}
+
+        table_fields[table_name][meaning] = column_name
+
+    review_results = []
+
+    # Find tables containing relationship ID, owner ID and owned entity ID.
+    relationship_tables = []
+
+    for table_name, fields in table_fields.items():
+        if all(key in fields for key in [
+            "RELATIONSHIP_ID",
+            "OWNER_ID",
+            "OWNED_ENTITY_ID"
+        ]):
+            relationship_tables.append(table_name)
+
+    # Find tables containing relationship ID and ownership percentage.
+    percentage_tables = []
+
+    for table_name, fields in table_fields.items():
+        if (
+            "RELATIONSHIP_ID" in fields
+            and "OWNERSHIP_PERCENTAGE" in fields
+        ):
+            percentage_tables.append(table_name)
+
+    # Compare relationship tables with percentage tables.
+    for relationship_table in relationship_tables:
+
+        for percentage_table in percentage_tables:
+
+            if relationship_table == percentage_table:
+                continue
+
+            relationship_df = source_tables[relationship_table]
+            percentage_df = source_tables[percentage_table]
+
+            relationship_fields = table_fields[relationship_table]
+            percentage_fields = table_fields[percentage_table]
+
+            relationship_id_col = relationship_fields["RELATIONSHIP_ID"]
+            owner_col = relationship_fields["OWNER_ID"]
+            owned_col = relationship_fields["OWNED_ENTITY_ID"]
+
+            percentage_id_col = percentage_fields["RELATIONSHIP_ID"]
+            percentage_col = percentage_fields["OWNERSHIP_PERCENTAGE"]
+
+            # Select only the columns needed for the join.
+            relationship_data = relationship_df[
+                [relationship_id_col, owner_col, owned_col]
+            ].copy()
+
+            percentage_data = percentage_df[
+                [percentage_id_col, percentage_col]
+            ].copy()
+
+            # Give the selected columns common names.
+            relationship_data.columns = [
+                "Relationship_ID",
+                "Owner_ID",
+                "Owned_Entity_ID"
+            ]
+
+            percentage_data.columns = [
+                "Relationship_ID",
+                "Ownership_Percentage"
+            ]
+
+            # Standardize relationship IDs before comparing.
+            relationship_data["Relationship_ID"] = (
+                relationship_data["Relationship_ID"]
+                .astype("string")
+                .str.strip()
+            )
+
+            percentage_data["Relationship_ID"] = (
+                percentage_data["Relationship_ID"]
+                .astype("string")
+                .str.strip()
+            )
+
+            # Exclude blank relationship IDs from matching.
+            relationship_data = relationship_data.dropna(
+                subset=["Relationship_ID"]
+            )
+
+            percentage_data = percentage_data.dropna(
+                subset=["Relationship_ID"]
+            )
+
+            # Check whether the join keys are unique.
+            relationship_duplicates = int(
+                relationship_data["Relationship_ID"].duplicated().sum()
+            )
+
+            percentage_duplicates = int(
+                percentage_data["Relationship_ID"].duplicated().sum()
+            )
+
+            print(f"\nRelationship Table: {relationship_table}")
+            print(f"Percentage Table: {percentage_table}")
+            print(f"Relationship ID Duplicates: {relationship_duplicates}")
+            print(f"Percentage ID Duplicates: {percentage_duplicates}")
+
+            # Do not perform an ambiguous join.
+            if relationship_duplicates > 0 or percentage_duplicates > 0:
+                status = "REVIEW - Duplicate relationship IDs"
+
+                print(f"Status: {status}")
+
+                review_results.append({
+                    "relationship_table": relationship_table,
+                    "percentage_table": percentage_table,
+                    "matching_records": 0,
+                    "status": status
+                })
+
+                continue
+
+            # Join percentage data to ownership relationship data.
+            joined_data = relationship_data.merge(
+                percentage_data,
+                on="Relationship_ID",
+                how="left",
+                indicator=True
+            )
+
+            matching_records = int(
+                (joined_data["_merge"] == "both").sum()
+            )
+
+            missing_percentages = int(
+                joined_data["Ownership_Percentage"].isna().sum()
+            )
+
+            percentage_records_without_relationship = int(
+                (~percentage_data["Relationship_ID"].isin(
+                    relationship_data["Relationship_ID"]
+                )).sum()
+            )
+
+            # Display the joined ownership records.
+            print(f"Matching Records: {matching_records}")
+            print(f"Missing Percentages After Join: {missing_percentages}")
+            print(
+                "Percentage Records Without Relationship:",
+                percentage_records_without_relationship
+            )
+
+            if matching_records > 0:
+                print("\nJoined Ownership Records:")
+                print(
+                    joined_data[
+                        [
+                            "Relationship_ID",
+                            "Owner_ID",
+                            "Owned_Entity_ID",
+                            "Ownership_Percentage"
+                        ]
+                    ].to_string(index=False)
+                )
+
+            status = (
+                "NEEDS USER CONFIRMATION"
+                if matching_records > 0
+                else "REVIEW - No matching relationship IDs"
+            )
+
+            print(f"Status: {status}")
+
+            review_results.append({
+                "relationship_table": relationship_table,
+                "percentage_table": percentage_table,
+                "matching_records": matching_records,
+                "missing_percentages": missing_percentages,
+                "percentage_records_without_relationship":
+                    percentage_records_without_relationship,
+                "status": status,
+                "joined_data": joined_data
+            })
+
+    return review_results
+
+# =====================================================
+
+# =====================================================
+
+def build_ownership_data_quality_review(
+    source_tables,
+    detected_fields,
+    relationship_percentage_results
+):
+    """
+    Consolidate important ownership data-quality issues
+    into one review report
+    """
+
+    print("\nCONSOLIDATED OWNERSHIP DATA QUALITY REVIEW")
+    print("==========================================")
+
+    review_results = []
+    table_fields = {}
+
+    # Group detected fields by table
+    for field in detected_fields:
+        table_name = field["table"]
+        meaning = field["suggested_meaning"]
+        column_name = field["source_column"]
+
+        if table_name not in table_fields:
+            table_fields[table_name] = {}
+
+        table_fields[table_name][meaning] = column_name
+
+    # -------------------------------------------------
+    # CHECK 1: MISSING OWNER IDs
+    # -------------------------------------------------
+
+    print("\n1. MISSING OWNER ID VALIDATION")
+    print("------------------------------")
+
+    for table_name, fields in table_fields.items():
+
+        if "OWNER_ID" not in fields:
+            continue
+
+        owner_column = fields["OWNER_ID"]
+        df = source_tables[table_name]
+
+        owner_values = df[owner_column].astype("string").str.strip()
+
+        missing_mask = (
+            owner_values.isna()
+            | owner_values.eq("")
+        )
+
+        missing_count = int(missing_mask.sum())
+
+        if missing_count > 0:
+
+            print(f"\nTable: {table_name}")
+            print(f"Column: {owner_column}")
+            print(f"Missing Owner IDs: {missing_count}")
+            print("Status: REVIEW - Missing Owner IDs")
+
+            review_results.append({
+                "issue_type": "MISSING OWNER ID",
+                "table": table_name,
+                "columns": owner_column,
+                "issue_count": missing_count,
+                "status": "REVIEW"
+            })
+
+    # -------------------------------------------------
+    # CHECK 2: MISSING OWNERSHIP PERCENTAGES
+    # -------------------------------------------------
+
+    print("\n2. MISSING OWNERSHIP PERCENTAGE VALIDATION")
+    print("-----------------------------------------")
+
+    for result in relationship_percentage_results:
+
+        joined_data = result.get("joined_data")
+
+        if joined_data is None:
+            continue
+
+        missing_count = int(
+            joined_data["Ownership_Percentage"].isna().sum()
+        )
+
+        if missing_count > 0:
+
+            print(
+                "\nRelationship Table:",
+                result["relationship_table"]
+            )
+
+            print(
+                "Percentage Table:",
+                result["percentage_table"]
+            )
+
+            print(f"Missing Percentages After Join: {missing_count}")
+            print("Status: REVIEW - Missing Percentages")
+
+            review_results.append({
+                "issue_type": "MISSING OWNERSHIP PERCENTAGE",
+                "table": result["relationship_table"],
+                "columns": "Ownership_Percentage",
+                "issue_count": missing_count,
+                "status": "REVIEW"
+            })
+
+    # -------------------------------------------------
+    # CHECK 3: DUPLICATE OWNERSHIP PAIRS
+    # -------------------------------------------------
+
+    print("\n3. DUPLICATE OWNERSHIP PAIR VALIDATION")
+    print("--------------------------------------")
+
+    for table_name, fields in table_fields.items():
+
+        if (
+            "OWNER_ID" not in fields
+            or "OWNED_ENTITY_ID" not in fields
+        ):
+            continue
+
+        df = source_tables[table_name]
+
+        owner_column = fields["OWNER_ID"]
+        owned_column = fields["OWNED_ENTITY_ID"]
+
+        valid_rows = df[
+            [owner_column, owned_column]
+        ].copy()
+
+        # Remove missing and blank IDs.
+        valid_rows[owner_column] = (
+            valid_rows[owner_column]
+            .astype("string")
+            .str.strip()
+        )
+
+        valid_rows[owned_column] = (
+            valid_rows[owned_column]
+            .astype("string")
+            .str.strip()
+        )
+
+        valid_rows = valid_rows.dropna(
+            subset=[owner_column, owned_column]
+        )
+
+        valid_rows = valid_rows[
+            (valid_rows[owner_column] != "")
+            & (valid_rows[owned_column] != "")
+        ]
+
+        duplicate_mask = valid_rows.duplicated(
+            subset=[owner_column, owned_column],
+            keep="first"
+        )
+
+        duplicate_count = int(duplicate_mask.sum())
+
+        if duplicate_count > 0:
+
+            duplicate_pairs = (
+                valid_rows.loc[
+                    duplicate_mask,
+                    [owner_column, owned_column]
+                ]
+            )
+
+            print(f"\nTable: {table_name}")
+            print(f"Duplicate Ownership Pairs: {duplicate_count}")
+            print("Duplicate Pairs:")
+
+            print(
+                duplicate_pairs.to_string(index=False)
+            )
+
+            print("Status: REVIEW - Duplicate Ownership Pairs")
+
+            review_results.append({
+                "issue_type": "DUPLICATE OWNERSHIP PAIR",
+                "table": table_name,
+                "columns": f"{owner_column}, {owned_column}",
+                "issue_count": duplicate_count,
+                "status": "REVIEW"
+            })
+
+    # -------------------------------------------------
+    # FINAL SUMMARY
+    # -------------------------------------------------
+
+    print("\nFINAL DATA QUALITY SUMMARY")
+    print("==========================")
+
+    print(f"Total Issues Found: {len(review_results)}")
+
+    if review_results:
+
+        for index, issue in enumerate(review_results, start=1):
+
+            print(f"\nIssue {index}")
+            print(f"Type: {issue['issue_type']}")
+            print(f"Table: {issue['table']}")
+            print(f"Columns: {issue['columns']}")
+            print(f"Count: {issue['issue_count']}")
+            print(f"Status: {issue['status']}")
+
+    else:
+        print("No ownership data-quality issues found.")
+
+    return review_results
+
+# =====================================================
+# Step 11 — User Confirmation of Discovered Relationships
+# =====================================================
+
+
+def confirm_relationship_suggestions(relationship_review):
+
+    print("\n" + "=" * 60)
+    print("USER CONFIRMATION OF DISCOVERED RELATIONSHIPS")
+    print("=" * 60)
+
+    for index, relationship in enumerate(relationship_review, start=1):
+
+        # Assign a unique review ID
+        relationship["review_id"] = f"REL-{index:03d}"
+
+        # Keep the initial decision as PENDING
+        relationship["user_decision"] = "PENDING"
+
+        print(f"\nReview ID: {relationship['review_id']}")
+
+        print(
+            f"Source: "
+            f"{relationship['source_table']}."
+            f"{relationship['source_column']}"
+        )
+
+        print(
+            f"Target: "
+            f"{relationship['target_table']}."
+            f"{relationship['target_column']}"
+        )
+
+        print(
+            f"Relationship Type: "
+            f"{relationship['relationship_type']}"
+        )
+
+        print(
+            f"Matching Values: "
+            f"{relationship['matching_values']}"
+        )
+
+        print(
+            f"Review Status: "
+            f"{relationship['review_status']}"
+        )
+
+        print("\nChoose your decision:")
+        print("A - Accept")
+        print("R - Reject")
+        print("S - Skip")
+
+        decision = input("Enter your choice: ").strip().upper()
+
+        if decision == "A":
+            relationship["user_decision"] = "ACCEPTED"
+
+        elif decision == "R":
+            relationship["user_decision"] = "REJECTED"
+
+        else:
+            relationship["user_decision"] = "PENDING"
+
+        print(
+            f"Saved Decision: "
+            f"{relationship['user_decision']}"
+        )
+
+    return relationship_review
 
 # =====================================================
 # TESTING STEPS 
@@ -716,6 +1800,50 @@ if __name__ == "__main__":
         join_key_results = validate_common_columns(
             source_tables,
             common_columns
+        )
+
+        relationship_suggestions = suggest_table_relationships(
+            join_key_results
+        )
+
+        semantic_relationships = discover_semantic_relationships(
+            source_tables,
+            detected_fields
+        )
+
+        semantic_results = discover_semantic_relationships(
+            source_tables,
+            detected_fields
+        )
+
+        relationship_review = build_relationship_review(
+            source_tables,
+            semantic_results
+        )
+
+        duplicate_results = detect_duplicate_ownership_relationships(
+            source_tables,
+            detected_fields
+        )
+
+        percentage_results = validate_ownership_percentages(
+            source_tables,
+            detected_fields
+        )
+
+        relationship_percentage_results = build_relationship_percentage_review(
+            source_tables,
+            detected_fields
+        )
+
+        data_quality_results = build_ownership_data_quality_review(
+            source_tables,
+            detected_fields,
+            relationship_percentage_results
+        )
+
+        relationship_review = confirm_relationship_suggestions(
+            relationship_review
         )
 
         print("\nTOTAL FIELD SUGGESTIONS:",
