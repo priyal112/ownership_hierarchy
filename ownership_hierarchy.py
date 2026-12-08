@@ -1698,7 +1698,11 @@ def build_ownership_data_quality_review(
 # =====================================================
 
 
-def confirm_relationship_suggestions(relationship_review):
+
+def confirm_relationship_suggestions(
+    relationship_review,
+    previous_decisions
+):
 
     print("\n" + "=" * 60)
     print("USER CONFIRMATION OF DISCOVERED RELATIONSHIPS")
@@ -1706,11 +1710,24 @@ def confirm_relationship_suggestions(relationship_review):
 
     for index, relationship in enumerate(relationship_review, start=1):
 
-        # Assign a unique review ID
         relationship["review_id"] = f"REL-{index:03d}"
 
-        # Keep the initial decision as PENDING
-        relationship["user_decision"] = "PENDING"
+        # Create a key to identify this relationship
+        relationship_key = (
+            relationship["source_table"],
+            relationship["source_column"],
+            relationship["target_table"],
+            relationship["target_column"],
+            relationship["relationship_type"]
+        )
+
+        # Restore the previous decision, if available
+        current_decision = previous_decisions.get(
+            relationship_key,
+            "PENDING"
+        )
+
+        relationship["user_decision"] = current_decision
 
         print(f"\nReview ID: {relationship['review_id']}")
 
@@ -1741,10 +1758,12 @@ def confirm_relationship_suggestions(relationship_review):
             f"{relationship['review_status']}"
         )
 
+        print(f"Previously Saved Decision: {current_decision}")
+
         print("\nChoose your decision:")
         print("A - Accept")
         print("R - Reject")
-        print("S - Skip")
+        print("S - Keep current decision")
 
         decision = input("Enter your choice: ").strip().upper()
 
@@ -1754,15 +1773,148 @@ def confirm_relationship_suggestions(relationship_review):
         elif decision == "R":
             relationship["user_decision"] = "REJECTED"
 
-        else:
-            relationship["user_decision"] = "PENDING"
+        # S or any other input keeps the current decision
 
         print(
-            f"Saved Decision: "
+            f"Final Decision: "
             f"{relationship['user_decision']}"
         )
 
     return relationship_review
+
+# =====================================================
+# TESTING STEPS 
+# =====================================================
+
+
+def save_relationship_decisions(relationship_review):
+
+    output_file = "relationship_review_decisions.json"
+
+    saved_decisions = []
+
+    for relationship in relationship_review:
+
+        decision_record = {
+            "review_id": relationship["review_id"],
+            "source_table": relationship["source_table"],
+            "source_column": relationship["source_column"],
+            "target_table": relationship["target_table"],
+            "target_column": relationship["target_column"],
+            "relationship_type": relationship["relationship_type"],
+            "matching_values": relationship["matching_values"],
+            "review_status": relationship["review_status"],
+            "user_decision": relationship["user_decision"]
+        }
+
+        saved_decisions.append(decision_record)
+
+    with open(output_file, "w", encoding="utf-8") as file:
+        json.dump(saved_decisions, file, indent=4)
+
+    print("\nRELATIONSHIP DECISIONS SAVED")
+    print(f"File: {output_file}")
+    print(f"Total decisions saved: {len(saved_decisions)}")
+
+# =====================================================
+# Step 11.3 — Restore Previously Saved Decisions
+# =====================================================
+
+
+def load_relationship_decisions():
+
+    input_file = "relationship_review_decisions.json"
+
+    if not Path(input_file).exists():
+        print("\nNo previous decisions found. Starting fresh.")
+        return {}
+
+    with open(input_file, "r", encoding="utf-8") as file:
+        saved_records = json.load(file)
+
+    previous_decisions = {}
+
+    for record in saved_records:
+
+        # Use the relationship details to identify the same suggestion
+        relationship_key = (
+            record["source_table"],
+            record["source_column"],
+            record["target_table"],
+            record["target_column"],
+            record["relationship_type"]
+        )
+
+        previous_decisions[relationship_key] = record["user_decision"]
+
+    print(
+        f"\nPrevious decisions loaded: "
+        f"{len(previous_decisions)}"
+    )
+
+    return previous_decisions
+
+# =====================================================
+# Step 12 — Create the Approved Relationship Dataset
+# =====================================================
+
+
+def get_approved_relationships(relationship_review):
+
+    approved_relationships = []
+
+    print("\n" + "=" * 60)
+    print("APPROVED RELATIONSHIP DATASET")
+    print("=" * 60)
+
+    for relationship in relationship_review:
+
+        # Include only relationships accepted by the user
+        if relationship["user_decision"] == "ACCEPTED":
+
+            approved_relationships.append(relationship)
+
+            print(
+                f"\nReview ID: {relationship['review_id']}"
+            )
+
+            print(
+                f"Source: "
+                f"{relationship['source_table']}."
+                f"{relationship['source_column']}"
+            )
+
+            print(
+                f"Target: "
+                f"{relationship['target_table']}."
+                f"{relationship['target_column']}"
+            )
+
+            print(
+                f"Relationship Type: "
+                f"{relationship['relationship_type']}"
+            )
+
+    print("\n" + "-" * 60)
+    print(
+        f"Total Discovered Relationships: "
+        f"{len(relationship_review)}"
+    )
+    print(
+        f"Approved Relationships: "
+        f"{len(approved_relationships)}"
+    )
+    print(
+        f"Rejected Relationships: "
+        f"{sum(1 for r in relationship_review if r['user_decision'] == 'REJECTED')}"
+    )
+    print(
+        f"Pending Relationships: "
+        f"{sum(1 for r in relationship_review if r['user_decision'] == 'PENDING')}"
+    )
+
+    return approved_relationships
+
 
 # =====================================================
 # TESTING STEPS 
@@ -1842,7 +1994,17 @@ if __name__ == "__main__":
             relationship_percentage_results
         )
 
+        # Load previously saved decisions
+        previous_decisions = load_relationship_decisions()
+
         relationship_review = confirm_relationship_suggestions(
+            relationship_review,
+            previous_decisions
+        )
+
+        save_relationship_decisions(relationship_review)
+
+        approved_relationships = get_approved_relationships(
             relationship_review
         )
 

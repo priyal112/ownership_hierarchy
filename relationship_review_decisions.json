@@ -1,0 +1,68 @@
+[
+    {
+        "review_id": "REL-001",
+        "source_table": "Entity_Master",
+        "source_column": "Entity_ID",
+        "target_table": "Ownership_Relationships",
+        "target_column": "Owner_Entity_ID",
+        "relationship_type": "ENTITY MASTER REFERENCE",
+        "matching_values": 22,
+        "review_status": "REVIEW - Missing values",
+        "user_decision": "ACCEPTED"
+    },
+    {
+        "review_id": "REL-002",
+        "source_table": "Entity_Master",
+        "source_column": "Entity_ID",
+        "target_table": "Ownership_Relationships",
+        "target_column": "Owned_Entity_ID",
+        "relationship_type": "ENTITY MASTER REFERENCE",
+        "matching_values": 21,
+        "review_status": "NEEDS USER CONFIRMATION",
+        "user_decision": "ACCEPTED"
+    },
+    {
+        "review_id": "REL-003",
+        "source_table": "Entity_Master",
+        "source_column": "Entity_ID",
+        "target_table": "Ownership_All_In_One",
+        "target_column": "Owner_ID",
+        "relationship_type": "ENTITY MASTER REFERENCE",
+        "matching_values": 5,
+        "review_status": "NEEDS USER CONFIRMATION",
+        "user_decision": "REJECTED"
+    },
+    {
+        "review_id": "REL-004",
+        "source_table": "Entity_Master",
+        "source_column": "Entity_ID",
+        "target_table": "Ownership_All_In_One",
+        "target_column": "Owned_Entity_ID",
+        "relationship_type": "ENTITY MASTER REFERENCE",
+        "matching_values": 5,
+        "review_status": "NEEDS USER CONFIRMATION",
+        "user_decision": "ACCEPTED"
+    },
+    {
+        "review_id": "REL-005",
+        "source_table": "Ownership_Relationships",
+        "source_column": "Owner_Entity_ID",
+        "target_table": "Ownership_All_In_One",
+        "target_column": "Owner_ID",
+        "relationship_type": "SAME BUSINESS MEANING",
+        "matching_values": 5,
+        "review_status": "REVIEW - Missing values",
+        "user_decision": "REJECTED"
+    },
+    {
+        "review_id": "REL-006",
+        "source_table": "Ownership_Relationships",
+        "source_column": "Owned_Entity_ID",
+        "target_table": "Ownership_All_In_One",
+        "target_column": "Owned_Entity_ID",
+        "relationship_type": "SAME BUSINESS MEANING",
+        "matching_values": 5,
+        "review_status": "NEEDS USER CONFIRMATION",
+        "user_decision": "REJECTED"
+    }
+]
