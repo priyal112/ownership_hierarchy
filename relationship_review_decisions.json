@@ -19,7 +19,7 @@
         "relationship_type": "ENTITY MASTER REFERENCE",
         "matching_values": 21,
         "review_status": "NEEDS USER CONFIRMATION",
-        "user_decision": "ACCEPTED"
+        "user_decision": "REJECTED"
     },
     {
         "review_id": "REL-003",
@@ -41,7 +41,7 @@
         "relationship_type": "ENTITY MASTER REFERENCE",
         "matching_values": 5,
         "review_status": "NEEDS USER CONFIRMATION",
-        "user_decision": "ACCEPTED"
+        "user_decision": "REJECTED"
     },
     {
         "review_id": "REL-005",
@@ -52,7 +52,7 @@
         "relationship_type": "SAME BUSINESS MEANING",
         "matching_values": 5,
         "review_status": "REVIEW - Missing values",
-        "user_decision": "ACCEPTED"
+        "user_decision": "REJECTED"
     },
     {
         "review_id": "REL-006",

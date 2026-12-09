@@ -1697,8 +1697,6 @@ def build_ownership_data_quality_review(
 # Step 11 — User Confirmation of Discovered Relationships
 # =====================================================
 
-
-
 def confirm_relationship_suggestions(
     relationship_review,
     previous_decisions
@@ -1765,14 +1763,25 @@ def confirm_relationship_suggestions(
         print("R - Reject")
         print("S - Keep current decision")
 
-        decision = input("Enter your choice: ").strip().upper()
+        while True:
+            decision = input(
+                "Enter your choice (A/R/S): "
+            ).strip().upper()
 
-        if decision == "A":
-            relationship["user_decision"] = "ACCEPTED"
+            if decision == "A":
+                relationship["user_decision"] = "ACCEPTED"
+                break
 
-        elif decision == "R":
-            relationship["user_decision"] = "REJECTED"
+            elif decision == "R":
+                relationship["user_decision"] = "REJECTED"
+                break
 
+            elif decision == "S":
+                # Keep the previously saved decision
+                break
+
+            else:
+                print("Invalid choice. Please enter A, R, or S.")
         # S or any other input keeps the current decision
 
         print(
@@ -1783,7 +1792,7 @@ def confirm_relationship_suggestions(
     return relationship_review
 
 # =====================================================
-# TESTING STEPS 
+# 
 # =====================================================
 
 
@@ -1858,62 +1867,51 @@ def load_relationship_decisions():
 # Step 12 — Create the Approved Relationship Dataset
 # =====================================================
 
-
 def get_approved_relationships(relationship_review):
 
     approved_relationships = []
+    rejected_relationships = []
+    pending_relationships = []
 
     print("\n" + "=" * 60)
-    print("APPROVED RELATIONSHIP DATASET")
+    print("RELATIONSHIP APPROVAL SUMMARY")
     print("=" * 60)
 
     for relationship in relationship_review:
 
-        # Include only relationships accepted by the user
-        if relationship["user_decision"] == "ACCEPTED":
+        decision = relationship["user_decision"]
 
+        if decision == "ACCEPTED":
             approved_relationships.append(relationship)
 
-            print(
-                f"\nReview ID: {relationship['review_id']}"
-            )
+        elif decision == "REJECTED":
+            rejected_relationships.append(relationship)
 
-            print(
-                f"Source: "
-                f"{relationship['source_table']}."
-                f"{relationship['source_column']}"
-            )
+        else:
+            pending_relationships.append(relationship)
 
-            print(
-                f"Target: "
-                f"{relationship['target_table']}."
-                f"{relationship['target_column']}"
-            )
+    print("\nTotal Discovered Relationships:",
+          len(relationship_review))
 
-            print(
-                f"Relationship Type: "
-                f"{relationship['relationship_type']}"
-            )
+    print("Approved Relationships:",
+          len(approved_relationships))
 
-    print("\n" + "-" * 60)
-    print(
-        f"Total Discovered Relationships: "
-        f"{len(relationship_review)}"
-    )
-    print(
-        f"Approved Relationships: "
-        f"{len(approved_relationships)}"
-    )
-    print(
-        f"Rejected Relationships: "
-        f"{sum(1 for r in relationship_review if r['user_decision'] == 'REJECTED')}"
-    )
-    print(
-        f"Pending Relationships: "
-        f"{sum(1 for r in relationship_review if r['user_decision'] == 'PENDING')}"
+    print("Rejected Relationships:",
+          len(rejected_relationships))
+
+    print("Pending Relationships:",
+          len(pending_relationships))
+
+    print("\nApproved relationships can proceed.")
+    print("Rejected relationships are excluded.")
+    print("Pending relationships remain under review.")
+
+    return (
+        approved_relationships,
+        rejected_relationships,
+        pending_relationships
     )
 
-    return approved_relationships
 
 # =====================================================
 # Step 13 — Normalize approved ownership data
@@ -2212,7 +2210,12 @@ def identify_complete_ownership_sources(source_tables, detected_fields):
 # =====================================================
 
 
-def normalize_ownership_data(source_tables, complete_sources):
+
+def normalize_ownership_data(
+    source_tables,
+    complete_sources,
+    approved_joins
+):
 
     print("\n" + "=" * 60)
     print("OWNERSHIP DATA NORMALIZATION")
@@ -2220,13 +2223,13 @@ def normalize_ownership_data(source_tables, complete_sources):
 
     normalized_datasets = []
 
+    # PART 1: Normalize complete ownership sources.
     for source in complete_sources:
 
         table_name = source["table"]
         dataframe = source_tables[table_name]
         mappings = source["source_columns"]
 
-        # Select source columns dynamically.
         normalized = dataframe[
             [
                 mappings["OWNER_ID"],
@@ -2235,22 +2238,54 @@ def normalize_ownership_data(source_tables, complete_sources):
             ]
         ].copy()
 
-        # Rename them to the common ownership structure.
         normalized.columns = [
             "Owner_ID",
             "Owned_Entity_ID",
             "Ownership_Percentage"
         ]
 
-        # Add source information for traceability.
         normalized["Source_Table"] = table_name
 
         normalized_datasets.append(normalized)
 
         print("\nSource Table:", table_name)
         print("Normalized Records:", len(normalized))
+        print(normalized.to_string(index=False))
 
-        print("\nNormalized Data:")
+    # PART 2: Normalize records from approved table joins.
+    for join in approved_joins:
+
+        joined_data = join["joined_data"].copy()
+
+        # Keep only records with all three required values.
+        joined_data = joined_data.dropna(
+            subset=[
+                "Owner_ID",
+                "Owned_Entity_ID",
+                "Ownership_Percentage"
+            ]
+        )
+
+        normalized = joined_data[
+            [
+                "Owner_ID",
+                "Owned_Entity_ID",
+                "Ownership_Percentage"
+            ]
+        ].copy()
+
+        normalized["Source_Table"] = (
+            join["relationship_table"] + " + " +
+            join["percentage_table"]
+        )
+
+        normalized_datasets.append(normalized)
+
+        print("\nApproved Join Source:")
+        print(join["relationship_table"])
+        print("+", join["percentage_table"])
+
+        print("Normalized Matched Records:", len(normalized))
         print(normalized.to_string(index=False))
 
     return normalized_datasets
@@ -2998,6 +3033,144 @@ def build_complete_ownership_report(
 
     return complete_report
 
+# =====================================================
+# Incomplete Ownership Data Handling
+# =====================================================
+
+
+def build_incomplete_ownership_review(source_tables, detected_fields):
+
+    print("\n" + "=" * 60)
+    print("INCOMPLETE OWNERSHIP RECORD REVIEW")
+    print("=" * 60)
+
+    required_meanings = [
+        "OWNER_ID",
+        "OWNED_ENTITY_ID",
+        "OWNERSHIP_PERCENTAGE"
+    ]
+
+    # Step 1: Group detected ownership fields by source table
+    table_fields = {}
+
+    for field in detected_fields:
+
+        meaning = field["suggested_meaning"]
+        table_name = field["table"]
+        column_name = field["source_column"]
+
+        if meaning in required_meanings:
+
+            if table_name not in table_fields:
+                table_fields[table_name] = {}
+
+            table_fields[table_name][meaning] = column_name
+
+    incomplete_records = []
+
+    # Step 2: Examine each table containing owner and owned entity IDs
+    for table_name, fields in table_fields.items():
+
+        if (
+            "OWNER_ID" not in fields
+            or "OWNED_ENTITY_ID" not in fields
+        ):
+            continue
+
+        df = source_tables[table_name]
+
+        owner_column = fields["OWNER_ID"]
+        owned_column = fields["OWNED_ENTITY_ID"]
+
+        percentage_column = fields.get("OWNERSHIP_PERCENTAGE")
+
+        # Step 3: Check every record
+        for row_index, row in df.iterrows():
+
+            missing_fields = []
+
+            owner_id = row[owner_column]
+            owned_entity_id = row[owned_column]
+
+            if pd.isna(owner_id) or str(owner_id).strip() == "":
+                missing_fields.append("OWNER_ID")
+
+            if (
+                pd.isna(owned_entity_id)
+                or str(owned_entity_id).strip() == ""
+            ):
+                missing_fields.append("OWNED_ENTITY_ID")
+
+            # Check whether the percentage column exists
+            if percentage_column is None:
+
+                ownership_percentage = None
+                missing_fields.append("OWNERSHIP_PERCENTAGE")
+
+            else:
+
+                ownership_percentage = row[percentage_column]
+
+                if (
+                    pd.isna(ownership_percentage)
+                    or str(ownership_percentage).strip() == ""
+                ):
+                    missing_fields.append("OWNERSHIP_PERCENTAGE")
+
+            # Step 4: Preserve records having incomplete information
+            if missing_fields:
+
+                incomplete_records.append({
+
+                    "Source_Table": table_name,
+
+                    "Source_Row_Index": row_index,
+
+                    "Owner_ID": owner_id,
+
+                    "Owned_Entity_ID": owned_entity_id,
+
+                    "Ownership_Percentage": ownership_percentage,
+
+                    "Missing_Fields": ", ".join(missing_fields),
+
+                    "Review_Status": "REVIEW REQUIRED"
+
+                })
+
+    # Step 5: Create the review DataFrame
+    review_columns = [
+        "Source_Table",
+        "Source_Row_Index",
+        "Owner_ID",
+        "Owned_Entity_ID",
+        "Ownership_Percentage",
+        "Missing_Fields",
+        "Review_Status"
+    ]
+
+    incomplete_review_df = pd.DataFrame(
+        incomplete_records,
+        columns=review_columns
+    )
+
+    # Step 6: Display the review results
+    print("\nIncomplete Ownership Records:\n")
+
+    if incomplete_review_df.empty:
+
+        print("No incomplete ownership records found.")
+
+    else:
+
+        print(incomplete_review_df.to_string(index=False))
+
+    print("\nTotal Incomplete Records:", len(incomplete_review_df))
+
+    print("\nIncomplete Ownership Review Created Successfully.")
+
+    return incomplete_review_df
+
 
 # =====================================================
 # TESTING STEPS 
@@ -3087,7 +3260,12 @@ if __name__ == "__main__":
 
         save_relationship_decisions(relationship_review)
 
-        approved_relationships = get_approved_relationships(
+        approved_relationships = get_approved_relationships
+        (
+            approved_relationships,
+            rejected_relationships,
+            pending_relationships
+        ) = get_approved_relationships(
             relationship_review
         )
 
@@ -3110,9 +3288,15 @@ if __name__ == "__main__":
             )
         )
 
+        incomplete_ownership_review = build_incomplete_ownership_review(
+            source_tables,
+            detected_fields
+        )
+
         normalized_datasets = normalize_ownership_data(
             source_tables,
-            complete_ownership_sources
+            complete_ownership_sources,
+            approved_joins
         )
 
         combined_ownership_data = combine_normalized_ownership_data(
