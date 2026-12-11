@@ -241,7 +241,7 @@ def discover_relationships(all_data):
 
     All results are suggestions, not confirmed business relationships.
     """
-
+    discovered_relationships = []
     print("\n" + "=" * 65)
     print("       DYNAMIC RELATIONSHIP DISCOVERY")
     print("=" * 65)
@@ -347,6 +347,18 @@ def discover_relationships(all_data):
                         else "CROSS-TABLE"
                     )
 
+                    discovered_relationships.append({
+                        "Relationship_Type": relationship_type,
+                        "Source_Table": source_table,
+                        "Source_Column": source_column,
+                        "Target_Table": target_table,
+                        "Target_Column": target_column,
+                        "Matching_Records": matches,
+                        "Source_Records": len(source_values),
+                        "Coverage": coverage,
+                        "Review_Status": "Pending"
+                    })
+
                     print("\nPossible Relationship")
                     print("-" * 45)
 
@@ -369,6 +381,8 @@ def discover_relationships(all_data):
 
                     print("Target Values Unique: Yes")
                     print("Status: Needs Business Review")
+
+    return discovered_relationships
 
 
 def group_related_tables(all_data):
@@ -530,14 +544,30 @@ def group_related_tables(all_data):
     return groups
 
 
+def is_numeric(value):
+    """
+    Check whether a value can be converted into a number.
+    Used to identify numeric relationship attributes
+    such as ownership percentage.
+    """
+    if value is None:
+        return False
+
+    try:
+        float(value)
+        return True
+    except (ValueError, TypeError):
+        return False
+
 
 def discover_single_table_patterns(all_data):
     """
-    Discover possible Group, Tree, and Ownership patterns
-    inside individual tables.
+    Discover possible Group, Tree and Ownership patterns
+    from individual tables.
 
-    This function only suggests patterns.
-    It does not confirm business meaning automatically.
+    Current data format:
+    columns = ["Record_A", "Record_B", "Value"]
+    records = [["E001", "E002", 0.6], ...]
     """
 
     print("\n" + "=" * 60)
@@ -557,21 +587,27 @@ def discover_single_table_patterns(all_data):
 
         print(f"\nChecking Table: {table_name}")
 
-        # Collect non-null values for every column.
+        # Convert row-based data into column-based data.
         column_values = {}
 
-        for column in columns:
-            column_values[column] = [
-                row.get(column)
-                for row in records
-                if row.get(column) is not None
-                and str(row.get(column)).strip() != ""
-            ]
+        for index, column in enumerate(columns):
 
-        # Identify columns whose values are unique.
+            values = []
+
+            for row in records:
+                if index < len(row):
+                    value = row[index]
+
+                    if value is not None and str(value).strip() != "":
+                        values.append(value)
+
+            column_values[column] = values
+
+        # Find columns with unique values.
         unique_columns = []
 
         for column in columns:
+
             values = column_values[column]
 
             if values and len(values) == len(set(values)):
@@ -593,17 +629,16 @@ def discover_single_table_patterns(all_data):
 
             group_values = column_values[group_column]
 
-            # A group reference should normally repeat.
             if not group_values:
                 continue
 
+            # Group reference should repeat across entities.
             if len(set(group_values)) >= len(group_values):
                 continue
 
             for entity_column in unique_columns:
 
-                # Do not treat descriptive columns such as Name
-                # as entity identifiers just because they are unique.
+                # Ignore descriptive columns such as Name.
                 if not any(
                     word in entity_column.lower()
                     for word in identifier_keywords
@@ -716,7 +751,10 @@ def discover_single_table_patterns(all_data):
         numeric_columns = [
             column for column in columns
             if column_values[column]
-            and all(is_numeric(value) for value in column_values[column])
+            and all(
+                is_numeric(value)
+                for value in column_values[column]
+            )
         ]
 
         if generic_from_columns and generic_to_columns:
@@ -734,6 +772,896 @@ def discover_single_table_patterns(all_data):
             print("Status: Needs Business Review")
 
     print("\nSingle-table discovery completed.")
+
+
+
+def classify_single_table_patterns(all_data):
+    """
+    Classify discovered single-table structures into:
+    GROUP, TREE, OWNERSHIP or GENERIC RELATIONSHIP.
+
+    Classification is based on structural evidence.
+    Ambiguous business meaning requires human review.
+    """
+
+    print("\n" + "=" * 65)
+    print("SINGLE TABLE HIERARCHY CLASSIFICATION")
+    print("=" * 65)
+
+    for table_name, table_info in all_data.items():
+
+        columns = table_info["columns"]
+        records = table_info["records"]
+
+        lower_columns = {
+            column: column.lower()
+            for column in columns
+        }
+
+        # Collect values column by column.
+        column_values = {}
+
+        for index, column in enumerate(columns):
+            column_values[column] = [
+                row[index]
+                for row in records
+                if index < len(row)
+                and row[index] is not None
+                and str(row[index]).strip() != ""
+            ]
+
+        print(f"\nTable: {table_name}")
+
+        classifications = []
+
+        # --------------------------------------------------
+        # 1. GROUP CLASSIFICATION
+        # --------------------------------------------------
+
+        group_columns = [
+            column for column in columns
+            if any(
+                word in lower_columns[column]
+                for word in ["group", "family", "reference", "ref"]
+            )
+        ]
+
+        entity_columns = [
+            column for column in columns
+            if any(
+                word in lower_columns[column]
+                for word in [
+                    "id", "key", "code", "entity",
+                    "record", "customer", "company", "member"
+                ]
+            )
+            and "group" not in lower_columns[column]
+            and "reference" not in lower_columns[column]
+        ]
+
+        for group_column in group_columns:
+
+            values = column_values[group_column]
+
+            if len(values) > len(set(values)):
+
+                for entity_column in entity_columns:
+
+                    classifications.append({
+                        "type": "GROUP",
+                        "entity_column": entity_column,
+                        "group_column": group_column,
+                        "status": "Needs Business Review"
+                    })
+
+        
+        # --------------------------------------------------
+        # 2. TREE CLASSIFICATION
+        # --------------------------------------------------
+
+        parent_columns = [
+            column for column in columns
+            if (
+                "parent" in lower_columns[column]
+                or (
+                    "related" in lower_columns[column]
+                    and "node" in lower_columns[column]
+                )
+            )
+        ]
+
+        for parent_column in parent_columns:
+
+            for entity_column in entity_columns:
+
+                # Parent/Related column itself cannot be the entity column.
+                if (
+                    parent_column == entity_column
+                    or "parent" in lower_columns[entity_column]
+                    or "related" in lower_columns[entity_column]
+                ):
+                    continue
+
+                parent_values = set(column_values[parent_column])
+                entity_values = set(column_values[entity_column])
+
+                matches = parent_values.intersection(entity_values)
+
+                if matches:
+                    classifications.append({
+                        "type": "TREE",
+                        "entity_column": entity_column,
+                        "parent_column": parent_column,
+                        "matching_values": len(matches),
+                        "status": "Needs Business Review"
+                    })
+
+        # --------------------------------------------------
+        # 3. OWNERSHIP CLASSIFICATION
+        # --------------------------------------------------
+
+        owner_columns = [
+            column for column in columns
+            if "owner" in lower_columns[column]
+            and "owned" not in lower_columns[column]
+        ]
+
+        owned_columns = [
+            column for column in columns
+            if "owned" in lower_columns[column]
+        ]
+
+        percentage_columns = [
+            column for column in columns
+            if any(
+                word in lower_columns[column]
+                for word in ["percentage", "percent", "ownership_pct"]
+            )
+        ]
+
+        if owner_columns and owned_columns:
+
+            classifications.append({
+                "type": "OWNERSHIP",
+                "owner_column": owner_columns[0],
+                "owned_column": owned_columns[0],
+                "percentage_column": (
+                    percentage_columns[0]
+                    if percentage_columns else None
+                ),
+                "status": "Needs Business Review"
+            })
+
+        # --------------------------------------------------
+        # 4. GENERIC RELATIONSHIP CLASSIFICATION
+        # --------------------------------------------------
+
+        from_columns = [
+            column for column in columns
+            if lower_columns[column] in [
+                "record_a", "from", "from_id", "source_id"
+            ]
+        ]
+
+        to_columns = [
+            column for column in columns
+            if lower_columns[column] in [
+                "record_b", "to", "to_id", "target_id"
+            ]
+        ]
+
+        numeric_columns = [
+            column for column in columns
+            if column_values[column]
+            and all(
+                is_numeric(value)
+                for value in column_values[column]
+            )
+        ]
+
+        if from_columns and to_columns:
+
+            classifications.append({
+                "type": "GENERIC RELATIONSHIP",
+                "from_column": from_columns[0],
+                "to_column": to_columns[0],
+                "attribute_column": (
+                    numeric_columns[0]
+                    if numeric_columns else None
+                ),
+                "status": "Business Meaning Not Confirmed"
+            })
+
+        # --------------------------------------------------
+        # DISPLAY CLASSIFICATION RESULTS
+        # --------------------------------------------------
+
+        if not classifications:
+            print("No recognizable hierarchy pattern found.")
+            continue
+
+        for candidate in classifications:
+
+            print("\nDetected Type:", candidate["type"])
+
+            for field, value in candidate.items():
+                if field != "type":
+                    print(field.replace("_", " ").title() + ":", value)
+
+        print("\nTotal Classification Candidates:",
+              len(classifications))
+
+    print("\nSingle-table classification completed.")
+
+
+
+
+def normalize_single_table_relationships(all_data):
+    """
+    Convert discovered single-table relationship patterns into a
+    common relationship structure.
+
+    Important:
+    - Group: From_Node = Group Reference, To_Node = Entity
+    - Generic: From_Node = Source, To_Node = Target
+    - Numeric values are preserved but do not automatically mean Ownership.
+    - All relationships remain Pending for business review.
+    """
+
+    normalized_relationships = []
+
+    # These names usually represent relationship-row IDs,
+    # not actual business entities.
+    excluded_id_keywords = [
+        "link_id",
+        "relationship_id",
+        "mapping_id",
+        "association_id",
+        "bridge_id"
+    ]
+
+    # Identify columns that may contain entity identifiers.
+    def entity_column_score(column_name):
+        name = column_name.lower().replace(" ", "_")
+
+        if any(word in name for word in excluded_id_keywords):
+            return -100
+
+        score = 0
+
+        strong_names = [
+            "entity_id", "record_id", "customer_id",
+            "company_id", "member_id", "node_id",
+            "person_id", "account_id"
+        ]
+
+        if name in strong_names:
+            score += 10
+        elif name.endswith("_id"):
+            score += 5
+
+        if "name" in name:
+            score -= 5
+
+        if "group" in name or "reference" in name:
+            score -= 3
+
+        return score
+
+    # Build a list of possible entity master IDs from other tables.
+    master_ids_by_table = {}
+
+    for table_name, table_data in all_data.items():
+        columns = table_data["columns"]
+        records = table_data["records"]
+
+        for index, column in enumerate(columns):
+            if entity_column_score(column) >= 5:
+                values = {
+                    str(row[index]).strip()
+                    for row in records
+                    if row[index] is not None
+                    and str(row[index]).strip() != ""
+                }
+
+                if values:
+                    master_ids_by_table.setdefault(
+                        table_name, {}
+                    )[column] = values
+
+    # Process each table.
+    for table_name, table_data in all_data.items():
+
+        columns = table_data["columns"]
+        records = table_data["records"]
+
+        lower_columns = [
+            str(column).lower().replace(" ", "_")
+            for column in columns
+        ]
+
+
+        # --------------------------------------------------
+        # CASE 0: TREE RELATIONSHIP
+        # --------------------------------------------------
+
+        parent_candidates = []
+        entity_candidates = []
+
+        for index, column in enumerate(lower_columns):
+
+            # Parent ID identifies the parent node.
+            if (
+                ("parent" in column and "id" in column)
+                or ("related" in column and "node" in column)
+            ):
+                parent_candidates.append(index)
+
+            # Company_ID, Entity_ID, Record_ID etc.
+            elif entity_column_score(columns[index]) > 0:
+                entity_candidates.append(index)
+
+        if parent_candidates and entity_candidates:
+
+            parent_index = parent_candidates[0]
+
+            # Select the strongest entity ID candidate.
+            entity_index = max(
+                entity_candidates,
+                key=lambda index: entity_column_score(columns[index])
+            )
+
+            for row in records:
+
+                child_value = row[entity_index]
+                parent_value = row[parent_index]
+
+                # Root nodes have no parent.
+                if parent_value is None:
+                    continue
+
+                child_value = str(child_value).strip()
+                parent_value = str(parent_value).strip()
+
+                if not child_value or not parent_value:
+                    continue
+
+                normalized_relationships.append({
+                    "Source_Table": table_name,
+                    "Hierarchy_Type": "TREE",
+                    "From_Node": parent_value,
+                    "To_Node": child_value,
+                    "Relationship_Value": None,
+                    "Review_Status": "Pending",
+                    "Validation_Status": "Not Checked",
+                    "From_Column": columns[parent_index],
+                    "To_Column": columns[entity_index]
+                })
+
+            continue
+
+        # --------------------------------------------------
+        # CASE 1: GROUP RELATIONSHIP
+        # --------------------------------------------------
+
+        group_candidates = []
+
+        for index, column in enumerate(lower_columns):
+            if any(word in column for word in [
+                "group", "family", "household", "reference"
+            ]):
+                group_candidates.append(index)
+
+        if group_candidates:
+
+            group_index = group_candidates[0]
+            entity_candidates = []
+
+            for index, column in enumerate(columns):
+                score = entity_column_score(column)
+
+                if score > 0:
+                    entity_candidates.append((index, score))
+
+            if entity_candidates:
+
+                best_entity_index = None
+                best_score = -100
+
+                for entity_index, base_score in entity_candidates:
+
+                    score = base_score
+                    entity_values = {
+                        str(row[entity_index]).strip()
+                        for row in records
+                        if row[entity_index] is not None
+                        and str(row[entity_index]).strip() != ""
+                    }
+
+                    # Compare with entity IDs found in other tables.
+                    for other_table, master_columns in master_ids_by_table.items():
+
+                        if other_table == table_name:
+                            continue
+
+                        for master_values in master_columns.values():
+                            if entity_values:
+                                overlap = len(
+                                    entity_values.intersection(master_values)
+                                ) / len(entity_values)
+
+                                score += overlap * 20
+
+                    if score > best_score:
+                        best_score = score
+                        best_entity_index = entity_index
+
+                entity_index = best_entity_index
+
+                # Find whether another table can act as an entity master.
+                known_entity_ids = set()
+
+                for other_table, master_columns in master_ids_by_table.items():
+                    if other_table == table_name:
+                        continue
+
+                    for master_values in master_columns.values():
+                        known_entity_ids.update(master_values)
+
+                has_master_reference = bool(known_entity_ids)
+
+                for row in records:
+
+                    group_value = row[group_index]
+                    entity_value = row[entity_index]
+
+                    if group_value is None or entity_value is None:
+                        continue
+
+                    group_value = str(group_value).strip()
+                    entity_value = str(entity_value).strip()
+
+                    if not group_value or not entity_value:
+                        continue
+
+                    validation_status = "Not Checked"
+
+                    if has_master_reference:
+                        if entity_value in known_entity_ids:
+                            validation_status = "Entity Reference Found"
+                        else:
+                            validation_status = "Unresolved Entity Reference"
+
+                    normalized_relationships.append({
+                        "Source_Table": table_name,
+                        "Hierarchy_Type": "GROUP",
+                        "From_Node": group_value,
+                        "To_Node": entity_value,
+                        "Relationship_Value": None,
+                        "Review_Status": "Pending",
+                        "Validation_Status": validation_status,
+                        "From_Column": columns[group_index],
+                        "To_Column": columns[entity_index]
+                    })
+
+                # Do not process the same table again as generic.
+                continue
+
+        # --------------------------------------------------
+        # CASE 2: GENERIC RELATIONSHIP
+        # --------------------------------------------------
+
+        from_candidates = []
+        to_candidates = []
+
+        for index, column in enumerate(lower_columns):
+
+            if any(word in column for word in [
+                "from", "owner", "parent", "record_a"
+            ]):
+                from_candidates.append(index)
+
+            if any(word in column for word in [
+                "to", "owned", "child", "record_b"
+            ]):
+                to_candidates.append(index)
+
+        if from_candidates and to_candidates:
+
+            from_index = from_candidates[0]
+            to_index = to_candidates[0]
+
+            # Find a possible numeric relationship attribute.
+            value_index = None
+
+            for index, column in enumerate(columns):
+                if index in [from_index, to_index]:
+                    continue
+
+                if any(
+                    is_numeric(row[index])
+                    for row in records
+                    if row[index] is not None
+                ):
+                    value_index = index
+                    break
+
+            for row in records:
+
+                from_value = row[from_index]
+                to_value = row[to_index]
+
+                if from_value is None or to_value is None:
+                    continue
+
+                from_value = str(from_value).strip()
+                to_value = str(to_value).strip()
+
+                if not from_value or not to_value:
+                    continue
+
+                relationship_value = (
+                    row[value_index] if value_index is not None else None
+                )
+
+                normalized_relationships.append({
+                    "Source_Table": table_name,
+                    "Hierarchy_Type": "GENERIC_RELATIONSHIP",
+                    "From_Node": from_value,
+                    "To_Node": to_value,
+                    "Relationship_Value": relationship_value,
+                    "Review_Status": "Pending",
+                    "Validation_Status": "Not Checked",
+                    "From_Column": columns[from_index],
+                    "To_Column": columns[to_index]
+                })
+
+    # --------------------------------------------------
+    # DISPLAY NORMALIZED OUTPUT
+    # --------------------------------------------------
+
+    print("\n" + "=" * 60)
+    print("NORMALIZED RELATIONSHIPS")
+    print("=" * 60)
+
+    if not normalized_relationships:
+        print("No recognizable relationships available for normalization.")
+
+    for relationship in normalized_relationships:
+        print(relationship)
+
+    print("\nTotal Normalized Relationships:",
+          len(normalized_relationships))
+
+    return normalized_relationships
+
+
+def validate_normalized_relationships(normalized_relationships, all_data):
+    """
+    Validate normalized relationships according to hierarchy type.
+
+    TREE:
+        Validate parent and child against the entity column.
+
+    GROUP:
+        Validate the member entity.
+
+    OWNERSHIP:
+        Validate owner and owned entity references.
+        Check ownership percentage separately.
+
+    GENERIC RELATIONSHIP:
+        Validate both endpoints.
+
+    Validation does not approve business meaning.
+    """
+
+    print("\n" + "=" * 60)
+    print("RELATIONSHIP VALIDATION")
+    print("=" * 60)
+
+    excluded_keywords = [
+        "link_id",
+        "relationship_id",
+        "mapping_id",
+        "association_id",
+        "bridge_id"
+    ]
+
+    # --------------------------------------------------
+    # STEP 1: Collect possible entity IDs by table/column
+    # --------------------------------------------------
+
+    entity_ids_by_table = {}
+
+    for table_name, table_data in all_data.items():
+
+        columns = table_data["columns"]
+        records = table_data["records"]
+
+        entity_ids_by_table[table_name] = {}
+
+        for index, column in enumerate(columns):
+
+            name = str(column).lower().replace(" ", "_")
+
+            if any(word in name for word in excluded_keywords):
+                continue
+
+            is_id_column = (
+                name.endswith("_id")
+                or name in ["id", "record_id", "entity_id"]
+            )
+
+            if not is_id_column:
+                continue
+
+            values = {
+                str(row[index]).strip()
+                for row in records
+                if index < len(row)
+                and row[index] is not None
+                and str(row[index]).strip() != ""
+            }
+
+            if values:
+                entity_ids_by_table[table_name][column] = values
+
+    # --------------------------------------------------
+    # STEP 2: Identify duplicate relationships
+    # --------------------------------------------------
+
+    relationship_counts = {}
+
+    for relationship in normalized_relationships:
+
+        key = (
+            relationship["Hierarchy_Type"],
+            relationship["From_Node"],
+            relationship["To_Node"]
+        )
+
+        relationship_counts[key] = (
+            relationship_counts.get(key, 0) + 1
+        )
+
+    # --------------------------------------------------
+    # STEP 3: Validate each relationship
+    # --------------------------------------------------
+
+    for relationship in normalized_relationships:
+
+        source_table = relationship["Source_Table"]
+        hierarchy_type = relationship["Hierarchy_Type"]
+
+        from_node = relationship["From_Node"]
+        to_node = relationship["To_Node"]
+
+        from_column = relationship.get("From_Column")
+        to_column = relationship.get("To_Column")
+
+        validation_issues = []
+
+        source_ids = entity_ids_by_table.get(source_table, {})
+
+        # IDs from other tables.
+        external_ids = set()
+
+        for table_name, column_data in entity_ids_by_table.items():
+
+            if table_name == source_table:
+                continue
+
+            for values in column_data.values():
+                external_ids.update(values)
+
+        # --------------------------------------------------
+        # TREE VALIDATION
+        # --------------------------------------------------
+
+        if hierarchy_type == "TREE":
+
+            # In a single-table Tree, both parent and child
+            # must exist in the entity column (e.g. Node_ID).
+            entity_ids = source_ids.get(to_column, set())
+
+            if entity_ids:
+
+                from_exists = str(from_node).strip() in entity_ids
+                to_exists = str(to_node).strip() in entity_ids
+
+                if from_exists and to_exists:
+                    reference_status = "Entity References Found"
+                else:
+                    reference_status = "Unresolved Entity Reference"
+                    validation_issues.append(
+                        "Parent or child ID not found in entity column"
+                    )
+
+            elif external_ids:
+
+                from_exists = str(from_node).strip() in external_ids
+                to_exists = str(to_node).strip() in external_ids
+
+                if from_exists and to_exists:
+                    reference_status = "Entity References Found"
+                else:
+                    reference_status = "Unresolved Entity Reference"
+                    validation_issues.append(
+                        "Parent or child ID not found in other tables"
+                    )
+
+            else:
+                reference_status = "Master Not Available"
+
+        # --------------------------------------------------
+        # GROUP VALIDATION
+        # --------------------------------------------------
+
+        elif hierarchy_type == "GROUP":
+
+            # To_Node represents the member entity.
+            member_ids = source_ids.get(to_column, set())
+
+            if str(to_node).strip() in member_ids:
+                reference_status = "Entity Reference Found"
+
+            elif str(to_node).strip() in external_ids:
+                reference_status = "Entity Reference Found"
+
+            elif member_ids or external_ids:
+                reference_status = "Unresolved Entity Reference"
+                validation_issues.append(
+                    "Member entity not found"
+                )
+
+            else:
+                reference_status = "Master Not Available"
+
+        # --------------------------------------------------
+        # OWNERSHIP / GENERIC RELATIONSHIP VALIDATION
+        # --------------------------------------------------
+
+        elif hierarchy_type in [
+            "OWNERSHIP",
+            "GENERIC RELATIONSHIP"
+        ]:
+
+            from_exists = str(from_node).strip() in external_ids
+            to_exists = str(to_node).strip() in external_ids
+
+            if from_exists and to_exists:
+                reference_status = "Entity References Found"
+
+            elif external_ids:
+                reference_status = "Unresolved Entity Reference"
+                validation_issues.append(
+                    "Owner/From or Owned/To entity not found in other tables"
+                )
+
+            else:
+                reference_status = "Master Not Available"
+
+        else:
+            reference_status = "Unknown Hierarchy Type"
+            validation_issues.append(
+                "Hierarchy type is not recognized"
+            )
+
+        # --------------------------------------------------
+        # DUPLICATE VALIDATION
+        # --------------------------------------------------
+
+        duplicate_key = (
+            hierarchy_type,
+            from_node,
+            to_node
+        )
+
+        if relationship_counts[duplicate_key] > 1:
+            validation_issues.append("Duplicate Relationship")
+
+        # --------------------------------------------------
+        # RELATIONSHIP VALUE VALIDATION
+        # --------------------------------------------------
+
+        relationship_value = relationship.get("Relationship_Value")
+
+        if hierarchy_type == "OWNERSHIP":
+
+            if relationship_value is None:
+                value_status = "Missing Required Value"
+                validation_issues.append(
+                    "Ownership percentage is missing"
+                )
+
+            else:
+                try:
+                    percentage = float(relationship_value)
+
+                    if percentage < 0 or percentage > 100:
+                        value_status = "Invalid Value"
+                        validation_issues.append(
+                            "Ownership percentage must be between 0 and 100"
+                        )
+                    else:
+                        value_status = "Value Present"
+
+                except (ValueError, TypeError):
+                    value_status = "Invalid Value"
+                    validation_issues.append(
+                        "Ownership percentage is not numeric"
+                    )
+
+        else:
+
+            value_status = (
+                "Value Present"
+                if relationship_value is not None
+                else "Not Required"
+            )
+
+        # --------------------------------------------------
+        # STORE VALIDATION RESULTS
+        # --------------------------------------------------
+
+        relationship["Validation_Status"] = reference_status
+
+        relationship["Validation_Details"] = (
+            "; ".join(validation_issues)
+            if validation_issues
+            else "No detected issues"
+        )
+
+        relationship["Value_Status"] = value_status
+
+        # Discovery and validation do not approve business meaning.
+        relationship["Review_Status"] = "Pending"
+
+    # --------------------------------------------------
+    # STEP 4: DISPLAY RESULTS
+    # --------------------------------------------------
+
+    for relationship in normalized_relationships:
+
+        print(
+            f"\n{relationship['From_Node']} "
+            f"-> {relationship['To_Node']}"
+        )
+
+        print(
+            "Hierarchy Type:",
+            relationship["Hierarchy_Type"]
+        )
+
+        print(
+            "Reference Status:",
+            relationship["Validation_Status"]
+        )
+
+        print(
+            "Validation Details:",
+            relationship["Validation_Details"]
+        )
+
+        print(
+            "Value Status:",
+            relationship["Value_Status"]
+        )
+
+        print(
+            "Business Review:",
+            relationship["Review_Status"]
+        )
+
+    print(
+        "\nTotal Relationships Validated:",
+        len(normalized_relationships)
+    )
+
+    return normalized_relationships
+
+
 
 
 # ==================================================
@@ -764,9 +1692,17 @@ def main():
     # STEP 5: Detect possible Primary Keys
     detect_keys(all_data)
 
-    discover_relationships(all_data)
+    discovered_relationships = discover_relationships(all_data)
+    print("\nSTRUCTURED DISCOVERY OUTPUT")
+    print(discovered_relationships)
     groups = group_related_tables(all_data)
     discover_single_table_patterns(all_data)
+    classify_single_table_patterns(all_data)
+    normalized_relationships = normalize_single_table_relationships(all_data)
+    validated_relationships = validate_normalized_relationships(
+        normalized_relationships,
+        all_data
+    )
     print("\nData discovery completed!")
 
 
