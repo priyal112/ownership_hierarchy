@@ -230,58 +230,53 @@ def detect_keys(all_data):
 
 
 
+
 def discover_relationships(all_data):
     """
-    Discover possible relationships between all available tables.
-
-    Supports:
-    1. Relationships between different tables.
-    2. Self-referencing relationships within the same table.
-    3. Intermediate relationship tables.
-
-    All results are suggestions, not confirmed business relationships.
+    Discover cross-table and self-referencing relationships.
+    All discovered relationships remain suggestions.
     """
+
     discovered_relationships = []
+
     print("\n" + "=" * 65)
     print("       DYNAMIC RELATIONSHIP DISCOVERY")
     print("=" * 65)
 
-    # Convert values into a comparable format.
-    # This handles numbers, strings and blank Excel cells consistently.
     def normalize(value):
         if value is None:
             return None
 
         value = str(value).strip()
 
-        if value == "":
-            return None
+        return value.lower() if value else None
 
-        return value.lower()
-
-    # Identify columns that may contain entity or relationship identifiers.
     def is_identifier(column_name):
-        name = column_name.lower()
+        name = str(column_name).lower().strip()
 
         identifier_words = [
             "id", "key", "code", "record",
             "entity", "owner", "owned",
             "parent", "child", "node",
             "member", "customer", "company",
-            "account", "link"
+            "account", "link", "item",
+            "source", "target", "from", "to"
         ]
 
         return any(word in name for word in identifier_words)
 
-    # Extract non-null values from a particular column.
     def get_values(table_data, column_index):
-        return [
-            normalize(row[column_index])
-            for row in table_data["records"]
-            if normalize(row[column_index]) is not None
-        ]
+        values = []
 
-    # Compare every table with every other table.
+        for row in table_data["records"]:
+            if column_index < len(row):
+                value = normalize(row[column_index])
+
+                if value is not None:
+                    values.append(value)
+
+        return values
+
     table_names = list(all_data.keys())
 
     for source_table in table_names:
@@ -295,7 +290,9 @@ def discover_relationships(all_data):
             if not is_identifier(source_column):
                 continue
 
-            source_values = get_values(source_data, source_index)
+            source_values = get_values(
+                source_data, source_index
+            )
 
             if not source_values:
                 continue
@@ -308,28 +305,28 @@ def discover_relationships(all_data):
                     target_data["columns"]
                 ):
 
-                    # Do not compare a column with itself.
-                    if (
-                        source_table == target_table
-                        and source_index == target_index
-                    ):
-                        continue
+                    if source_table == target_table:
+
+    # Skip same column comparison.
+                        if source_index == target_index:
+                            continue
 
                     if not is_identifier(target_column):
                         continue
 
-                    target_values = get_values(target_data, target_index)
+                    target_values = get_values(
+                        target_data, target_index
+                    )
 
                     if not target_values:
                         continue
 
-                    # A referenced key should have unique values.
+                    # Target column must be unique.
                     if len(target_values) != len(set(target_values)):
                         continue
 
                     target_set = set(target_values)
 
-                    # Count how many source records match the target.
                     matches = sum(
                         1 for value in source_values
                         if value in target_set
@@ -338,16 +335,17 @@ def discover_relationships(all_data):
                     if matches == 0:
                         continue
 
-                    coverage = (matches / len(source_values)) * 100
+                    coverage = (
+                        matches / len(source_values)
+                    ) * 100
 
-                    # Display the discovered relationship.
                     relationship_type = (
                         "SELF-REFERENCE"
                         if source_table == target_table
                         else "CROSS-TABLE"
                     )
 
-                    discovered_relationships.append({
+                    result = {
                         "Relationship_Type": relationship_type,
                         "Source_Table": source_table,
                         "Source_Column": source_column,
@@ -357,7 +355,9 @@ def discover_relationships(all_data):
                         "Source_Records": len(source_values),
                         "Coverage": coverage,
                         "Review_Status": "Pending"
-                    })
+                    }
+
+                    discovered_relationships.append(result)
 
                     print("\nPossible Relationship")
                     print("-" * 45)
@@ -365,7 +365,6 @@ def discover_relationships(all_data):
                     print("Type:", relationship_type)
                     print("Source Table:", source_table)
                     print("Source Column:", source_column)
-
                     print("Target Table:", target_table)
                     print("Target Column:", target_column)
 
@@ -381,6 +380,11 @@ def discover_relationships(all_data):
 
                     print("Target Values Unique: Yes")
                     print("Status: Needs Business Review")
+
+    print(
+        "\nTotal Discovered Relationships:",
+        len(discovered_relationships)
+    )
 
     return discovered_relationships
 
@@ -1337,7 +1341,6 @@ def normalize_single_table_relationships(all_data):
     return normalized_relationships
 
 
-
 def validate_normalized_relationships(normalized_relationships, all_data):
 
     print("\n" + "=" * 60)
@@ -1345,11 +1348,14 @@ def validate_normalized_relationships(normalized_relationships, all_data):
     print("=" * 60)
 
     excluded_keywords = [
-        "link_id", "relationship_id", "mapping_id",
-        "association_id", "bridge_id"
+        "link_id",
+        "relationship_id",
+        "mapping_id",
+        "association_id",
+        "bridge_id"
     ]
 
-    # STEP 1: Collect entity IDs from likely master tables
+    # STEP 1: Collect ID columns from every table
     entity_ids_by_table = {}
 
     for table_name, table_data in all_data.items():
@@ -1361,14 +1367,20 @@ def validate_normalized_relationships(normalized_relationships, all_data):
 
         for index, column in enumerate(columns):
 
-            name = str(column).lower().strip().replace(" ", "_")
+            name = (
+                str(column)
+                .lower()
+                .strip()
+                .replace(" ", "_")
+            )
 
             if any(word in name for word in excluded_keywords):
                 continue
 
             is_id_column = (
-                name.endswith("_id")
-                or name in ["id", "record_id", "entity_id"]
+                name == "id"
+                or name.endswith("_id")
+                or name.endswith("_key")
             )
 
             if not is_id_column:
@@ -1385,22 +1397,20 @@ def validate_normalized_relationships(normalized_relationships, all_data):
             if values:
                 entity_ids_by_table[table_name][column] = values
 
-    # STEP 2: Identify entity master IDs
-    # Prefer tables that contain entity ID columns but not
-    # relationship/bridge ID columns.
-    
-    # STEP 2: Identify actual entity master IDs
-
+    # STEP 2: Identify master entity IDs dynamically
     master_entity_ids = set()
 
     for table_name, table_data in all_data.items():
 
         table_lower = table_name.lower()
 
-        # Skip relationship / bridge tables
+        # Skip relationship and bridge tables
         if any(word in table_lower for word in [
-            "relationship", "mapping",
-            "association", "bridge", "link"
+            "relationship",
+            "mapping",
+            "association",
+            "bridge",
+            "link"
         ]):
             continue
 
@@ -1409,36 +1419,43 @@ def validate_normalized_relationships(normalized_relationships, all_data):
 
         for index, column in enumerate(columns):
 
-            column_name = str(column).lower().strip()
+            column_name = (
+                str(column)
+                .lower()
+                .strip()
+                .replace(" ", "_")
+            )
 
-            if column_name in [
-                "record_id",
-                "entity_id",
-                "customer_id",
-                "company_id",
-                "department_id",
-                "person_id"
-            ]:
+            is_entity_id = (
+                column_name == "id"
+                or column_name.endswith("_id")
+                or column_name.endswith("_key")
+            )
 
-                for row in records:
+            if not is_entity_id:
+                continue
 
-                    if index < len(row) and row[index] is not None:
+            values = [
+                str(row[index]).strip()
+                for row in records
+                if index < len(row)
+                and row[index] is not None
+                and str(row[index]).strip() != ""
+            ]
 
-                        value = str(row[index]).strip()
+            # Master identifier columns should contain unique values
+            if values and len(values) == len(set(values)):
+                master_entity_ids.update(values)
 
-                        if value:
-                            master_entity_ids.add(value)
-
-
-    # STEP 3: Duplicate counts
+    # STEP 3: Duplicate relationship counts
     relationship_counts = {}
 
     for relationship in normalized_relationships:
 
         key = (
             relationship["Hierarchy_Type"],
-            relationship["From_Node"],
-            relationship["To_Node"]
+            str(relationship["From_Node"]).strip(),
+            str(relationship["To_Node"]).strip()
         )
 
         relationship_counts[key] = (
@@ -1448,23 +1465,39 @@ def validate_normalized_relationships(normalized_relationships, all_data):
     # STEP 4: Validate each relationship
     for relationship in normalized_relationships:
 
+        semantic_type = relationship.get("Semantic_Suggestion")
+
+        if semantic_type in {"OWNERSHIP", "TREE", "GROUP"}:
+            relationship["Hierarchy_Type"] = semantic_type
+            relationship["Suggested_Hierarchy_Type"] = semantic_type
+
         hierarchy_type = relationship["Hierarchy_Type"]
 
-        from_node = str(relationship["From_Node"]).strip()
-        to_node = str(relationship["To_Node"]).strip()
+        from_node = str(
+            relationship["From_Node"]
+        ).strip()
+
+        to_node = str(
+            relationship["To_Node"]
+        ).strip()
 
         source_table = relationship["Source_Table"]
-        source_ids = entity_ids_by_table.get(source_table, {})
+
+        source_ids = entity_ids_by_table.get(
+            source_table, {}
+        )
 
         from_column = relationship.get("From_Column")
         to_column = relationship.get("To_Column")
 
         validation_issues = []
 
-        # TREE
+        # TREE VALIDATION
         if hierarchy_type == "TREE":
 
-            entity_ids = source_ids.get(to_column, set())
+            entity_ids = source_ids.get(
+                to_column, set()
+            )
 
             if entity_ids:
                 from_exists = from_node in entity_ids
@@ -1477,26 +1510,26 @@ def validate_normalized_relationships(normalized_relationships, all_data):
                 reference_status = "Entity References Found"
             else:
                 reference_status = "Unresolved Entity Reference"
+
                 validation_issues.append(
                     "Parent or child entity not found in entity master"
                 )
 
-        # GROUP
+        # GROUP VALIDATION
         elif hierarchy_type == "GROUP":
 
-            if not master_entity_ids:
-                reference_status = "Master Not Available"
-
-            elif to_node in master_entity_ids:
+            # Group reference itself need not be an entity ID.
+            # The member node must exist in the entity master.
+            if to_node in master_entity_ids:
                 reference_status = "Entity Reference Found"
-
             else:
                 reference_status = "Unresolved Entity Reference"
+
                 validation_issues.append(
                     "Member entity not found in entity master"
                 )
 
-        # OWNERSHIP / GENERIC
+        # OWNERSHIP / GENERIC VALIDATION
         elif hierarchy_type in [
             "OWNERSHIP",
             "GENERIC RELATIONSHIP"
@@ -1509,12 +1542,15 @@ def validate_normalized_relationships(normalized_relationships, all_data):
                 reference_status = "Entity References Found"
             else:
                 reference_status = "Unresolved Entity Reference"
+
                 validation_issues.append(
                     "From or To entity not found in entity master"
                 )
 
         else:
+
             reference_status = "Unknown Hierarchy Type"
+
             validation_issues.append(
                 "Hierarchy type is not recognized"
             )
@@ -1522,47 +1558,66 @@ def validate_normalized_relationships(normalized_relationships, all_data):
         # DUPLICATE CHECK
         duplicate_key = (
             hierarchy_type,
-            relationship["From_Node"],
-            relationship["To_Node"]
+            from_node,
+            to_node
         )
 
-        if relationship_counts[duplicate_key] > 1:
-            validation_issues.append("Duplicate Relationship")
+        if relationship_counts.get(duplicate_key, 0) > 1:
 
-        # VALUE CHECK
-        relationship_value = relationship.get("Relationship_Value")
+            validation_issues.append(
+                "Duplicate Relationship"
+            )
+
+        # VALUE VALIDATION
+        relationship_value = relationship.get(
+            "Relationship_Value"
+        )
 
         if hierarchy_type == "OWNERSHIP":
 
             if relationship_value is None:
+
                 value_status = "Missing Required Value"
+
                 validation_issues.append(
                     "Ownership percentage is missing"
                 )
+
             else:
+
                 try:
+
                     percentage = float(relationship_value)
 
                     if percentage < 0 or percentage > 100:
+
                         value_status = "Invalid Value"
+
                         validation_issues.append(
                             "Ownership percentage must be between 0 and 100"
                         )
+
                     else:
+
                         value_status = "Value Present"
 
                 except (ValueError, TypeError):
+
                     value_status = "Invalid Value"
+
                     validation_issues.append(
                         "Ownership percentage is not numeric"
                     )
+
         else:
+
             value_status = (
                 "Value Present"
                 if relationship_value is not None
                 else "Not Required"
             )
 
+        # FINAL VALIDATION STATUS
         relationship["Validation_Status"] = reference_status
 
         relationship["Validation_Details"] = (
@@ -1572,9 +1627,11 @@ def validate_normalized_relationships(normalized_relationships, all_data):
         )
 
         relationship["Value_Status"] = value_status
+
+        # Every relationship requires business review
         relationship["Review_Status"] = "Pending"
 
-    # STEP 5: Display
+    # STEP 5: Display validation results
     for relationship in normalized_relationships:
 
         print(
@@ -1582,20 +1639,42 @@ def validate_normalized_relationships(normalized_relationships, all_data):
             f"-> {relationship['To_Node']}"
         )
 
-        print("Hierarchy Type:", relationship["Hierarchy_Type"])
-        print("Reference Status:", relationship["Validation_Status"])
-        print("Validation Details:", relationship["Validation_Details"])
-        print("Value Status:", relationship["Value_Status"])
-        print("Business Review:", relationship["Review_Status"])
+        print(
+            "Hierarchy Type:",
+            relationship["Hierarchy_Type"]
+        )
+
+        print(
+            "Reference Status:",
+            relationship["Validation_Status"]
+        )
+
+        print(
+            "Validation Details:",
+            relationship["Validation_Details"]
+        )
+
+        print(
+            "Value Status:",
+            relationship["Value_Status"]
+        )
+
+        print(
+            "Business Review:",
+            relationship["Review_Status"]
+        )
 
     print(
         "\nTotal Relationships Validated:",
         len(normalized_relationships)
     )
 
+    print(
+        "Total Master Entity IDs Found:",
+        len(master_entity_ids)
+    )
+
     return normalized_relationships
-
-
 
 def normalize_multi_table_relationships(all_data):
     """
@@ -1781,91 +1860,667 @@ def normalize_multi_table_relationships(all_data):
     return normalized
 
 
-def normalize_multi_table_relationships(all_data):
-    """
-    Normalize shared-reference GROUP relationships.
 
-    Group Reference -> Entity
-    All relationships remain Pending for business review.
+def normalize_multi_table_relationships(
+    all_data,
+    discovered_relationships
+):
+    """
+    Normalize discovered cross-table and self-reference
+    relationships into a common relationship structure.
+
+    Every relationship remains Pending for business review.
     """
 
     normalized_relationships = []
 
-    print("\nMULTI-TABLE NORMALIZATION")
+    print("\n" + "=" * 60)
+    print("GENERIC MULTI-TABLE NORMALIZATION")
+    print("=" * 60)
 
-    for table_name, table_data in all_data.items():
+    def normalize_value(value):
+        if value is None:
+            return None
+
+        value = str(value).strip()
+
+        return value if value else None
+
+    def add_relationship(
+        table_name,
+        hierarchy_type,
+        from_value,
+        to_value,
+        from_column,
+        to_column,
+        source_record,
+        relationship_value=None
+    ):
+
+        from_value = normalize_value(from_value)
+        to_value = normalize_value(to_value)
+
+        if from_value is None or to_value is None:
+            return
+
+        normalized_relationships.append({
+            "Source_Table": table_name,
+            "Hierarchy_Type": hierarchy_type,
+            "Suggested_Hierarchy_Type": hierarchy_type,
+            "From_Node": from_value,
+            "To_Node": to_value,
+            "Relationship_Value": relationship_value,
+            "From_Column": from_column,
+            "To_Column": to_column,
+            "Source_Record": list(source_record),
+            "Validation_Status": "Not Checked",
+            "Review_Status": "Pending"
+        })
+
+    # Find a likely entity identifier column in a table.
+    def find_entity_column(table_data, excluded_column):
 
         columns = table_data["columns"]
         records = table_data["records"]
 
-        # Identify entity column
-        entity_col = next(
-            (
-                col for col in columns
-                if col.lower().strip() in [
-                    "record_id",
-                    "entity_id",
-                    "customer_id"
-                ]
-            ),
-            None
-        )
+        preferred_names = [
+            "entity_id", "item_id", "record_id",
+            "customer_id", "company_id", "node_id",
+            "account_id", "member_id"
+        ]
 
-        # Identify shared group reference column
-        group_col = next(
-            (
-                col for col in columns
-                if any(
-                    hint in col.lower().strip()
-                    for hint in [
-                        "reference_code",
-                        "family_code",
-                        "group_code"
-                    ]
-                )
-            ),
-            None
-        )
+        candidates = []
 
-        if not entity_col or not group_col:
-            continue
+        for index, column in enumerate(columns):
 
-        entity_index = columns.index(entity_col)
-        group_index = columns.index(group_col)
-
-        for record in records:
-
-            entity_value = record[entity_index]
-            group_value = record[group_index]
-
-            if entity_value is None or group_value is None:
+            if column == excluded_column:
                 continue
 
-            normalized_relationships.append({
-                "Source_Table": table_name,
-                "Hierarchy_Type": "GROUP",
-                "From_Node": str(group_value).strip(),
-                "To_Node": str(entity_value).strip(),
-                "Relationship_Value": None,
-                "Review_Status": "Pending",
-                "Validation_Status": "Not Checked",
-                "From_Column": group_col,
-                "To_Column": entity_col
-            })
+            values = [
+                normalize_value(row[index])
+                for row in records
+                if index < len(row)
+                and normalize_value(row[index]) is not None
+            ]
+
+            if not values:
+                continue
+
+            # Entity identifier should be unique.
+            if len(values) != len(set(values)):
+                continue
+
+            candidates.append(column)
+
+        for preferred in preferred_names:
+            for column in candidates:
+                if str(column).lower().strip() == preferred:
+                    return column
+
+        return candidates[0] if candidates else None
+
+    # Process discovered relationship evidence.
+    for discovery in discovered_relationships:
+
+        source_table = discovery["Source_Table"]
+        target_table = discovery["Target_Table"]
+
+        source_column = discovery["Source_Column"]
+        target_column = discovery["Target_Column"]
+
+        source_data = all_data[source_table]
+        target_data = all_data[target_table]
+
+        source_index = source_data["columns"].index(
+            source_column
+        )
+
+        target_index = target_data["columns"].index(
+            target_column
+        )
+
+        # ------------------------------------------------
+        # CROSS-TABLE RELATIONSHIP
+        # ------------------------------------------------
+        if discovery["Relationship_Type"] == "CROSS-TABLE":
+
+            source_column_name = str(
+                source_column
+            ).lower().strip().replace(" ", "_")
+
+            group_reference_hints = [
+                "group_id",
+                "group_code",
+                "family_code",
+                "household_id",
+                "node_reference",
+                "group_reference"
+            ]
+
+# Only clear group-reference candidates are normalized here.
+# Other cross-table matches are preserved as discovery evidence.
+            if source_column_name not in group_reference_hints:
+                continue
+
+            entity_column = find_entity_column(
+                source_data,
+                source_column
+            )
+
+            if entity_column is None:
+                print(
+                    "Could not identify entity column:",
+                    source_table
+                )
+                continue
+
+            entity_index = source_data["columns"].index(
+                entity_column
+            )
+
+            source_column_name = str(
+                source_column
+            ).lower().strip().replace(" ", "_")
+
+            # A group candidate is suggested only when
+            # the source reference looks like a group reference.
+            group_reference_hints = [
+                "group_id", "group_code",
+                "family_code", "household_id",
+                "node_reference", "group_reference"
+            ]
+
+            if source_column_name in group_reference_hints:
+                suggested_type = "GROUP"
+            else:
+                suggested_type = "GENERIC RELATIONSHIP"
+
+            # Create target master lookup.
+            target_lookup = {}
+
+            for target_record in target_data["records"]:
+
+                if target_index >= len(target_record):
+                    continue
+
+                target_value = normalize_value(
+                    target_record[target_index]
+                )
+
+                if target_value is not None:
+                    target_lookup[target_value] = target_value
+
+            # Group/reference -> entity relationship.
+            for record in source_data["records"]:
+
+                if (
+                    source_index >= len(record)
+                    or entity_index >= len(record)
+                ):
+                    continue
+
+                reference_value = normalize_value(
+                    record[source_index]
+                )
+
+                entity_value = normalize_value(
+                    record[entity_index]
+                )
+
+                if (
+                    reference_value is None
+                    or entity_value is None
+                ):
+                    continue
+
+                if reference_value not in target_lookup:
+                    continue
+
+                add_relationship(
+                    source_table,
+                    suggested_type,
+                    reference_value,
+                    entity_value,
+                    source_column,
+                    entity_column,
+                    record
+                )
+
+        # ------------------------------------------------
+        # SELF-REFERENCE RELATIONSHIP
+        # ------------------------------------------------
+        elif discovery["Relationship_Type"] == "SELF-REFERENCE":
+
+            table_data = all_data[source_table]
+
+            from_column = source_column
+            to_column = target_column
+
+            from_index = table_data["columns"].index(
+                from_column
+            )
+
+            to_index = table_data["columns"].index(
+                to_column
+            )
+
+            from_name = str(from_column).lower().strip()
+            to_name = str(to_column).lower().strip()
+
+            parent_hints = [
+                "parent_id", "parent_entity_id",
+                "parent_node", "parent",
+                "parent_node",
+                "parent",
+                "related_node_id"
+            ]
+
+            child_hints = [
+                "child_id", "child_entity_id",
+                "child_node", "child"
+            ]
+
+            if (
+                from_name in parent_hints
+                or to_name in child_hints
+            ):
+                suggested_type = "TREE"
+            else:
+                suggested_type = "GENERIC RELATIONSHIP"
+
+            for record in table_data["records"]:
+
+                if (
+                    from_index >= len(record)
+                    or to_index >= len(record)
+                ):
+                    continue
+
+                add_relationship(
+                    source_table,
+                    suggested_type,
+                    record[from_index],
+                    record[to_index],
+                    from_column,
+                    to_column,
+                    record
+                )
 
     print(
-        "Total normalized relationships:",
+        "\nTotal normalized relationships:",
         len(normalized_relationships)
     )
 
     for relationship in normalized_relationships:
+
         print(
             f'{relationship["From_Node"]} -> '
             f'{relationship["To_Node"]} | '
-            f'{relationship["Hierarchy_Type"]}'
+            f'Suggested: '
+            f'{relationship["Suggested_Hierarchy_Type"]}'
         )
 
+    if normalized_relationships:
+        print("\nDEBUG: FIRST NORMALIZED RELATIONSHIP")
+        print(normalized_relationships[0])
+
     return normalized_relationships
+
+
+
+def profile_relationship_attributes(relationships):
+    """
+    Profile attributes attached to normalized relationships.
+
+    Detects:
+    - Data type
+    - Missing values
+    - Unique values
+    - Numeric range
+    - Date-like values
+    - Semantic hints
+
+    Does not automatically approve hierarchy semantics.
+    """
+
+    print("\n" + "=" * 65)
+    print("RELATIONSHIP ATTRIBUTE PROFILING")
+    print("=" * 65)
+
+    if not relationships:
+        print("No relationships available for profiling.")
+        return
+
+    attribute_values = {}
+
+    # Collect attributes across relationships
+    for relationship in relationships:
+
+        attributes = relationship.get(
+            "Relationship_Attributes", {}
+        )
+
+        for attribute_name, value in attributes.items():
+
+            attribute_values.setdefault(
+                attribute_name, []
+            ).append(value)
+
+    if not attribute_values:
+        print("No relationship attributes found.")
+        return
+
+    profiling_results = {}
+
+    for attribute_name, values in attribute_values.items():
+
+        total = len(values)
+
+        non_null_values = [
+            value for value in values
+            if value is not None
+        ]
+
+        missing = total - len(non_null_values)
+
+        unique_count = len({
+            str(value) for value in non_null_values
+        })
+
+        numeric_values = []
+
+        for value in non_null_values:
+            try:
+                numeric_values.append(float(value))
+            except (ValueError, TypeError):
+                pass
+
+        is_numeric = (
+            len(numeric_values) == len(non_null_values)
+            and len(non_null_values) > 0
+        )
+
+        result = {
+            "Attribute": attribute_name,
+            "Total_Values": total,
+            "Missing_Values": missing,
+            "Unique_Values": unique_count,
+            "Data_Type": "Unknown",
+            "Minimum": None,
+            "Maximum": None,
+            "Semantic_Hints": []
+        }
+
+        if is_numeric:
+
+            result["Data_Type"] = "Numeric"
+            result["Minimum"] = min(numeric_values)
+            result["Maximum"] = max(numeric_values)
+
+            if all(
+                0 <= value <= 100
+                for value in numeric_values
+            ):
+                result["Semantic_Hints"].append(
+                    "Percentage or weightage candidate"
+                )
+
+            if all(
+                0 <= value <= 1
+                for value in numeric_values
+            ):
+                result["Semantic_Hints"].append(
+                    "Fraction or ratio candidate"
+                )
+
+        elif non_null_values:
+
+            result["Data_Type"] = type(
+                non_null_values[0]
+            ).__name__
+
+        name_lower = attribute_name.lower()
+
+        if any(word in name_lower for word in [
+            "percent", "percentage", "ownership", "share"
+        ]):
+            result["Semantic_Hints"].append(
+                "Ownership-related name hint"
+            )
+
+        if any(word in name_lower for word in [
+            "date", "effective", "valid_from", "valid_to"
+        ]):
+            result["Semantic_Hints"].append(
+                "Date-related name hint"
+            )
+
+        profiling_results[attribute_name] = result
+
+        print("\nAttribute:", attribute_name)
+        print("Data Type:", result["Data_Type"])
+        print("Total Values:", total)
+        print("Missing Values:", missing)
+        print("Unique Values:", unique_count)
+
+        if is_numeric:
+            print("Minimum:", result["Minimum"])
+            print("Maximum:", result["Maximum"])
+
+        print(
+            "Semantic Hints:",
+            result["Semantic_Hints"]
+            if result["Semantic_Hints"]
+            else "No semantic hint detected"
+        )
+
+    print("\nAttribute profiling completed.")
+
+    return profiling_results
+
+
+from datetime import datetime, timedelta
+
+
+def classify_relationship_semantics(relationships):
+
+    print("\n" + "=" * 65)
+    print("DYNAMIC RELATIONSHIP SEMANTIC CLASSIFICATION")
+    print("=" * 65)
+
+    ownership_terms = {
+        "OWNS", "OWNERSHIP", "OWNED_BY",
+        "SHAREHOLDER_OF", "HOLDS_STAKE_IN"
+    }
+
+    tree_terms = {
+        "PARENT_OF", "CHILD_OF", "SUBSIDIARY_OF",
+        "REPORTS_TO", "BRANCH_OF"
+    }
+
+    group_terms = {
+        "MEMBER_OF", "GROUP_MEMBER",
+        "BELONGS_TO_GROUP", "PART_OF_GROUP"
+    }
+
+    for relationship in relationships:
+
+        attributes = relationship.get(
+            "Relationship_Attributes", {}
+        )
+
+        print("\nDEBUG ATTRIBUTES:")
+        print(relationship.get("From_Node"), "->",
+            relationship.get("To_Node"))
+        print(attributes)
+
+        label = None
+        numeric_values = []
+
+        # 1. Detect semantic labels dynamically
+        for key, value in attributes.items():
+
+            normalized_key = (
+                str(key).lower().replace(" ", "_")
+            )
+
+            if any(word in normalized_key for word in [
+                "type", "code", "relation", "name"
+            ]):
+                if value is not None:
+                    candidate = str(value).strip().upper()
+
+                    if candidate:
+                        label = candidate
+                        break
+
+        # 2. Profile numeric relationship attributes
+        for key, value in attributes.items():
+
+            try:
+                if value is None:
+                    continue
+
+                number = float(value)
+
+                if 0 <= number <= 100:
+                    numeric_values.append(number)
+
+            except (ValueError, TypeError):
+                continue
+
+        # 3. Suggest semantic type
+        if label in ownership_terms:
+            suggested_type = "OWNERSHIP"
+            evidence = "Recognized ownership relationship label"
+
+        elif label in tree_terms:
+            suggested_type = "TREE"
+            evidence = "Recognized tree relationship label"
+
+        elif label in group_terms:
+            suggested_type = "GROUP"
+            evidence = "Recognized group relationship label"
+
+        elif numeric_values and any(
+            0 < value <= 1 for value in numeric_values
+        ):
+            suggested_type = "OWNERSHIP"
+            evidence = (
+                "Fractional numeric relationship value detected; "
+                "possible ownership percentage. Business confirmation required."
+            )
+
+        elif numeric_values:
+            suggested_type = "GENERIC RELATIONSHIP"
+            evidence = (
+                "Numeric relationship attribute detected; "
+                "business confirmation required"
+            )
+
+        else:
+            suggested_type = "GENERIC RELATIONSHIP"
+            evidence = "No recognized semantic evidence"
+
+        # 4. Store suggestion and evidence
+        relationship["Semantic_Suggestion"] = suggested_type
+        if suggested_type == "OWNERSHIP" and numeric_values:
+            fraction = next(
+                value for value in numeric_values
+                if 0 < value <= 1
+            )
+
+            relationship["Relationship_Value"] = round(
+                fraction * 100, 2
+            )
+
+        relationship["Semantic_Evidence"] = evidence
+
+        relationship["Possible_Ownership_Evidence"] = (
+            bool(numeric_values)
+        )
+
+        relationship["Numeric_Attribute_Count"] = (
+            len(numeric_values)
+        )
+
+        print(
+            relationship.get("From_Node"),
+            "->",
+            relationship.get("To_Node"),
+            "| Suggested:",
+            suggested_type,
+            "| Possible Ownership Evidence:",
+            bool(numeric_values),
+            "| Evidence:",
+            evidence
+        )
+
+    return relationships
+
+
+def detect_excel_serial_dates(relationships):
+    """
+    Detect and interpret Excel serial date attributes.
+    Preserve original values and add converted date values.
+    """
+
+    print("\n" + "=" * 65)
+    print("EXCEL SERIAL DATE DETECTION")
+    print("=" * 65)
+
+    excel_epoch = datetime(1899, 12, 30)
+
+    converted_count = 0
+
+    for relationship in relationships:
+
+        attributes = relationship.get(
+            "Relationship_Attributes", {}
+        )
+
+        for attribute_name, value in list(attributes.items()):
+
+            name = attribute_name.lower()
+
+            # Date-related attribute names only
+            if not any(keyword in name for keyword in [
+                "date", "effective", "valid_from", "valid_to"
+            ]):
+                continue
+
+            if not isinstance(value, (int, float)):
+                continue
+
+            try:
+                converted_date = (
+                    excel_epoch + timedelta(days=float(value))
+                )
+
+                attributes[attribute_name + "_Converted"] = (
+                    converted_date.strftime("%Y-%m-%d")
+                )
+
+                converted_count += 1
+
+            except (ValueError, OverflowError):
+                print(
+                    "Could not convert:",
+                    attribute_name,
+                    value
+                )
+
+    print("Converted date values:", converted_count)
+
+    if relationships:
+        print("\nDEBUG: DATE CONVERSION EXAMPLE")
+        print(
+            relationships[0].get(
+                "Relationship_Attributes", {}
+            )
+        )
+
+    return relationships
 
 def suggest_hierarchy_type(columns):
 
@@ -1909,6 +2564,12 @@ def classify_multi_table_relationships(normalized_relationships, all_data):
 
     for relationship in normalized_relationships:
 
+        semantic_type = relationship.get("Semantic_Suggestion")
+
+        if semantic_type in {"OWNERSHIP", "TREE", "GROUP"}:
+            relationship["Hierarchy_Type"] = semantic_type
+            relationship["Suggested_Hierarchy_Type"] = semantic_type
+
         relationship["Suggested_Hierarchy_Type"] = (
             relationship["Hierarchy_Type"]
         )
@@ -1929,83 +2590,30 @@ def classify_multi_table_relationships(normalized_relationships, all_data):
     return normalized_relationships
 
 
+
+
 def business_review_relationships(normalized_relationships):
+    """
+    Allow business users to confirm or change hierarchy type.
+    Approval is blocked when entity reference validation fails.
+    """
 
-    print("\n" + "=" * 60)
+    print("\n" + "=" * 65)
     print("BUSINESS REVIEW")
-    print("=" * 60)
+    print("=" * 65)
 
-    for relationship in normalized_relationships:
+    valid_reference_statuses = {
+        "entity reference found",
+        "entity references found"
+    }
 
-        suggested_type = relationship.get(
-            "Suggested_Hierarchy_Type",
-            relationship["Hierarchy_Type"]
-        )
-
-        validation_status = relationship.get(
-            "Validation_Status",
-            "Not Checked"
-        )
-
-        print("\nRelationship:")
-        print(
-            f'{relationship["From_Node"]} '
-            f'-> {relationship["To_Node"]}'
-        )
-
-        print("Suggested Type:", suggested_type)
-        print("Validation:", validation_status)
-
-        # Ask for business decision
-        decision = input(
-            "Decision [A=Approve / R=Reject / P=Pending]: "
-        ).strip().upper()
-
-        # APPROVE
-        if decision == "A":
-
-            # Approval is allowed only when entity references
-            # have passed technical validation.
-            if validation_status not in [
-                "Entity Reference Found",
-                "Entity References Found"
-            ]:
-
-                print(
-                    "APPROVAL BLOCKED: "
-                    "Entity reference validation is incomplete or failed."
-                )
-
-                relationship["Hierarchy_Type"] = "PENDING REVIEW"
-                relationship["Review_Status"] = "Pending"
-
-            else:
-
-                relationship["Hierarchy_Type"] = suggested_type
-                relationship["Review_Status"] = "Approved"
-
-                print("Relationship Approved.")
-
-        # REJECT
-        elif decision == "R":
-
-            relationship["Hierarchy_Type"] = "REJECTED"
-            relationship["Review_Status"] = "Rejected"
-
-            print("Relationship Rejected.")
-
-        # PENDING OR INVALID INPUT
-        else:
-
-            relationship["Hierarchy_Type"] = "PENDING REVIEW"
-            relationship["Review_Status"] = "Pending"
-
-            print("Relationship kept Pending.")
-
-    # FINAL BUSINESS REVIEW SUMMARY
-    print("\n" + "=" * 60)
-    print("BUSINESS REVIEW SUMMARY")
-    print("=" * 60)
+    hierarchy_options = {
+        "1": "OWNERSHIP",
+        "2": "TREE",
+        "3": "GROUP",
+        "4": "GENERIC RELATIONSHIP",
+        "5": "PENDING"
+    }
 
     approved_count = 0
     rejected_count = 0
@@ -2013,22 +2621,119 @@ def business_review_relationships(normalized_relationships):
 
     for relationship in normalized_relationships:
 
-        status = relationship["Review_Status"]
+        from_node = relationship.get("From_Node")
+        to_node = relationship.get("To_Node")
 
-        if status == "Approved":
-            approved_count += 1
+        suggested_type = (
+            relationship.get("Suggested_Hierarchy_Type")
+            or relationship.get("Suggested_Type")
+            or relationship.get("Semantic_Suggestion")
+            or relationship.get("Hierarchy_Type")
+            or "GENERIC RELATIONSHIP"
+        )
 
-        elif status == "Rejected":
+        validation_status = str(
+            relationship.get(
+                "Reference_Status",
+                relationship.get("Validation_Status", "")
+            )
+        ).strip().lower()
+
+        print("\n" + "-" * 55)
+        print("Relationship:", from_node, "->", to_node)
+        print("Suggested Type:", suggested_type)
+        print("Validation:", validation_status)
+
+        print("\nChoose Final Hierarchy Type:")
+        for key, value in hierarchy_options.items():
+            print(f"{key}. {value}")
+
+        while True:
+            type_choice = input("Select Type [1-5]: ").strip()
+
+            if type_choice in hierarchy_options:
+                selected_type = hierarchy_options[type_choice]
+                break
+
+            print("Invalid choice. Enter a number from 1 to 5.")
+
+        relationship["Business_Selected_Type"] = selected_type
+
+        if selected_type == "PENDING":
+            relationship["Hierarchy_Type"] = "PENDING REVIEW"
+            relationship["Review_Status"] = "Pending"
+            pending_count += 1
+            print("Relationship kept pending.")
+            continue
+
+        print("\nDecision [A=Approve / R=Reject / P=Pending]:")
+        decision = input("Enter decision: ").strip().upper()
+
+        print("\n--- VALIDATION DEBUG ---")
+        print("Relationship:", from_node, "->", to_node)
+        print("Hierarchy Type:", relationship.get("Hierarchy_Type"))
+        print("Validation Status:", validation_status)
+        print("Validation Details:", relationship.get("Validation_Details"))
+
+        if decision == "A":
+
+            if validation_status not in valid_reference_statuses:
+                relationship["Hierarchy_Type"] = "PENDING REVIEW"
+                relationship["Review_Status"] = "Pending"
+                pending_count += 1
+
+                print(
+                    "APPROVAL BLOCKED: Entity reference "
+                    "validation is incomplete or failed."
+                )
+                print("Actual validation status:", validation_status)
+                print(
+                    "Validation details:",
+                    relationship.get("Validation_Details", "Not available")
+                )
+
+            else:
+                relationship["Hierarchy_Type"] = selected_type
+                relationship["Review_Status"] = "Approved"
+                approved_count += 1
+                print("Relationship Approved.")
+
+        elif decision == "R":
+            relationship["Hierarchy_Type"] = "REJECTED"
+            relationship["Review_Status"] = "Rejected"
             rejected_count += 1
+            print("Relationship Rejected.")
 
         else:
+            relationship["Hierarchy_Type"] = "PENDING REVIEW"
+            relationship["Review_Status"] = "Pending"
             pending_count += 1
+            print("Relationship kept pending.")
+
+    print("\n" + "=" * 65)
+    print("BUSINESS REVIEW SUMMARY")
+    print("=" * 65)
+
+    for relationship in normalized_relationships:
+        suggested_type = (
+            relationship.get("Semantic_Suggestion")
+            or relationship.get("Suggested_Hierarchy_Type")
+            or relationship.get("Suggested_Type")
+            or "GENERIC RELATIONSHIP"
+        )
 
         print(
-            f'{relationship["From_Node"]} '
-            f'-> {relationship["To_Node"]} | '
-            f'Type: {relationship["Hierarchy_Type"]} | '
-            f'Review: {status}'
+            relationship.get("From_Node"),
+            "->",
+            relationship.get("To_Node"),
+            "| Suggested:",
+            suggested_type,
+            "| Selected:",
+            relationship.get("Business_Selected_Type"),
+            "| Final:",
+            relationship.get("Hierarchy_Type"),
+            "| Review:",
+            relationship.get("Review_Status")
         )
 
     print("\nREVIEW COUNTS")
@@ -2039,11 +2744,468 @@ def business_review_relationships(normalized_relationships):
     return normalized_relationships
 
 
+
+def build_hierarchy_graph(reviewed_relationships):
+    """
+    Build a schema-agnostic directed graph from approved relationships.
+
+    Only business-approved relationships are included.
+    """
+
+    print("\n" + "=" * 65)
+    print("HIERARCHY GRAPH GENERATION")
+    print("=" * 65)
+
+    graph = {
+        "Nodes": set(),
+        "Edges": [],
+        "Adjacency": {},
+        "By_Type": {
+            "OWNERSHIP": [],
+            "TREE": [],
+            "GROUP": [],
+            "GENERIC RELATIONSHIP": []
+        }
+    }
+
+    for relationship in reviewed_relationships:
+
+        # Only approved relationships are eligible.
+        if relationship.get("Review_Status") != "Approved":
+            continue
+
+        hierarchy_type = relationship.get("Hierarchy_Type")
+
+        if hierarchy_type not in graph["By_Type"]:
+            continue
+
+        from_node = relationship.get("From_Node")
+        to_node = relationship.get("To_Node")
+
+        if from_node is None or to_node is None:
+            continue
+
+        edge = {
+            "From_Node": from_node,
+            "To_Node": to_node,
+            "Hierarchy_Type": hierarchy_type,
+            "Relationship_ID": relationship.get("Relationship_ID"),
+            "Relationship_Value": relationship.get("Relationship_Value"),
+            "Relationship_Attributes": relationship.get(
+                "Relationship_Attributes", {}
+            )
+        }
+
+        graph["Nodes"].add(from_node)
+        graph["Nodes"].add(to_node)
+
+        graph["Edges"].append(edge)
+        graph["By_Type"][hierarchy_type].append(edge)
+
+        graph["Adjacency"].setdefault(from_node, []).append(to_node)
+        graph["Adjacency"].setdefault(to_node, [])
+
+    print("Total Nodes:", len(graph["Nodes"]))
+    print("Total Approved Edges:", len(graph["Edges"]))
+
+    print("\nEDGES BY HIERARCHY TYPE")
+
+    for hierarchy_type, edges in graph["By_Type"].items():
+
+        print(f"\n{hierarchy_type}: {len(edges)} edges")
+
+        for edge in edges:
+            print(
+                edge["From_Node"],
+                "->",
+                edge["To_Node"]
+            )
+
+    print("\nGRAPH ADJACENCY")
+
+    for node, children in graph["Adjacency"].items():
+        print(node, "->", children)
+
+    print("\nHierarchy graph generation completed.")
+
+    return graph
+
+def validate_hierarchy_graph(graph):
+    """
+    Perform structural validation on the generated graph.
+    Does not infer or approve business hierarchy semantics.
+    """
+
+    print("\n" + "=" * 65)
+    print("HIERARCHY GRAPH VALIDATION")
+    print("=" * 65)
+
+    edges = graph["Edges"]
+    nodes = graph["Nodes"]
+
+    # 1. Self-loop detection
+    self_loops = [
+        edge for edge in edges
+        if edge["From_Node"] == edge["To_Node"]
+    ]
+
+    # 2. Duplicate edge detection
+    edge_pairs = [
+        (edge["From_Node"], edge["To_Node"])
+        for edge in edges
+    ]
+
+    duplicate_edges = {
+        pair for pair in edge_pairs
+        if edge_pairs.count(pair) > 1
+    }
+
+    # 3. Incoming and outgoing connections
+    incoming = {node: 0 for node in nodes}
+    outgoing = {node: 0 for node in nodes}
+
+    for edge in edges:
+        outgoing[edge["From_Node"]] += 1
+        incoming[edge["To_Node"]] += 1
+
+    # 4. Root nodes
+    root_nodes = [
+        node for node in nodes
+        if incoming[node] == 0
+    ]
+
+    # 5. Isolated nodes
+    isolated_nodes = [
+        node for node in nodes
+        if incoming[node] == 0 and outgoing[node] == 0
+    ]
+
+    # 6. Cycle detection using DFS
+    adjacency = graph["Adjacency"]
+    visited = set()
+    recursion_stack = set()
+    cycles = []
+
+    def detect_cycle(node, path):
+
+        visited.add(node)
+        recursion_stack.add(node)
+        path.append(node)
+
+        for neighbor in adjacency.get(node, []):
+
+            if neighbor not in visited:
+                detect_cycle(neighbor, path)
+
+            elif neighbor in recursion_stack:
+                cycle_start = path.index(neighbor)
+                cycles.append(path[cycle_start:] + [neighbor])
+
+        path.pop()
+        recursion_stack.remove(node)
+
+    for node in nodes:
+        if node not in visited:
+            detect_cycle(node, [])
+
+    # Results
+    print("\n1. SELF-LOOP CHECK")
+    print("Self-loops found:", len(self_loops))
+
+    print("\n2. DUPLICATE EDGE CHECK")
+    print("Duplicate edges found:", len(duplicate_edges))
+
+    for edge in duplicate_edges:
+        print(edge[0], "->", edge[1])
+
+    print("\n3. ROOT NODE CHECK")
+    print("Root nodes:", root_nodes)
+
+    print("\n4. ISOLATED NODE CHECK")
+    print("Isolated nodes:", isolated_nodes)
+
+    print("\n5. CYCLE DETECTION")
+    print("Cycles found:", len(cycles))
+
+    for cycle in cycles:
+        print(" -> ".join(cycle))
+
+    print("\nGraph structural validation completed.")
+
+    return {
+        "Self_Loops": self_loops,
+        "Duplicate_Edges": list(duplicate_edges),
+        "Root_Nodes": root_nodes,
+        "Isolated_Nodes": isolated_nodes,
+        "Cycles": cycles
+    }
+
+def join_intermediate_relationship_tables(all_data, discovered_relationships):
+    """
+    Discover relationship-detail joins separately from entity references.
+
+    Uses:
+    1. Self-reference evidence to identify relationship tables.
+    2. Actual value overlap to find detail-table joins.
+    3. Unique join keys to avoid accidental many-to-many joins.
+
+    All detected joins remain candidates for business review.
+    """
+
+    print("\n" + "=" * 60)
+    print("INTERMEDIATE RELATIONSHIP DETAIL JOIN")
+    print("=" * 60)
+
+    # Step 1: Identify tables having self-reference evidence
+    relationship_tables = set()
+
+    for rel in discovered_relationships:
+
+        if rel.get("Relationship_Type") == "SELF-REFERENCE":
+            relationship_tables.add(rel["Source_Table"])
+
+    if not relationship_tables:
+        print("No relationship table identified from self-reference evidence.")
+        return []
+
+    enriched_relationships = []
+
+    # Step 2: Find detail-table candidates
+    for relationship_table in relationship_tables:
+
+        if relationship_table not in all_data:
+            continue
+
+        relationship_data = all_data[relationship_table]
+        relationship_columns = relationship_data["columns"]
+        relationship_records = relationship_data["records"]
+
+        candidates = []
+
+        for detail_table, detail_data in all_data.items():
+
+            if detail_table == relationship_table:
+                continue
+
+            detail_columns = detail_data["columns"]
+            detail_records = detail_data["records"]
+
+            for source_column in relationship_columns:
+
+                source_index = relationship_columns.index(source_column)
+
+                source_values = [
+                    str(row[source_index]).strip()
+                    for row in relationship_records
+                    if source_index < len(row)
+                    and row[source_index] is not None
+                    and str(row[source_index]).strip()
+                ]
+
+                # Relationship table join key must be unique
+                if not source_values or len(set(source_values)) != len(source_values):
+                    continue
+
+                for target_column in detail_columns:
+
+                    target_index = detail_columns.index(target_column)
+
+                    target_values = [
+                        str(row[target_index]).strip()
+                        for row in detail_records
+                        if target_index < len(row)
+                        and row[target_index] is not None
+                        and str(row[target_index]).strip()
+                    ]
+
+                    # Detail-side key must also be unique
+                    if not target_values:
+                        continue
+
+                    if len(set(target_values)) != len(target_values):
+                        continue
+
+                    target_set = set(target_values)
+
+                    matched = sum(
+                        1 for value in source_values
+                        if value in target_set
+                    )
+
+                    coverage = (matched / len(source_values)) * 100
+
+                    # Keep strong candidates only
+                    if coverage >= 80:
+                        candidates.append({
+                            "detail_table": detail_table,
+                            "source_column": source_column,
+                            "target_column": target_column,
+                            "matched": matched,
+                            "source_count": len(source_values),
+                            "coverage": coverage
+                        })
+
+        # Step 3: Select strongest candidate
+        if not candidates:
+            print("\nNo suitable detail-table join found for:", relationship_table)
+            continue
+
+        candidates.sort(
+            key=lambda item: (
+                item["coverage"],
+                item["matched"]
+            ),
+            reverse=True
+        )
+
+        best = candidates[0]
+
+        detail_table = best["detail_table"]
+        detail_data = all_data[detail_table]
+
+        source_index = relationship_columns.index(
+            best["source_column"]
+        )
+        target_index = detail_data["columns"].index(
+            best["target_column"]
+        )
+
+        # Step 4: Build detail lookup
+        lookup = {}
+
+        for row in detail_data["records"]:
+
+            if target_index >= len(row):
+                continue
+
+            key = row[target_index]
+
+            if key is None:
+                continue
+
+            lookup[str(key).strip()] = row
+
+        matched_count = 0
+        unmatched_count = 0
+
+        print("\nSelected Join:")
+        print(relationship_table, ".", best["source_column"])
+        print("->")
+        print(detail_table, ".", best["target_column"])
+        print("Coverage:", round(best["coverage"], 2), "%")
+
+        # Step 5: Enrich relationship records
+        for source_row in relationship_records:
+
+            if source_index >= len(source_row):
+                continue
+
+            key = source_row[source_index]
+
+            if key is None:
+                unmatched_count += 1
+                continue
+
+            key = str(key).strip()
+            detail_row = lookup.get(key)
+
+            if detail_row is None:
+                unmatched_count += 1
+                continue
+
+            matched_count += 1
+
+            attributes = {}
+
+            for index, column in enumerate(detail_data["columns"]):
+
+                if index == target_index:
+                    continue
+
+                if index < len(detail_row):
+                    attributes[column] = detail_row[index]
+
+            enriched_relationships.append({
+                "Source_Table": relationship_table,
+                "Detail_Table": detail_table,
+                "Join_Key": key,
+                "Join_Source_Column": best["source_column"],
+                "Join_Target_Column": best["target_column"],
+                "Source_Record": source_row,
+                "Detail_Attributes": attributes,
+                "Join_Status": "Matched",
+                "Review_Status": "Pending"
+            })
+
+        print("Matched Records:", matched_count)
+        print("Unmatched Records:", unmatched_count)
+
+    print("\nTotal Enriched Records:", len(enriched_relationships))
+
+    return enriched_relationships
+
+
+def generate_group_hierarchy(normalized_relationships):
+
+    print("\n" + "=" * 60)
+    print("FINAL GROUP HIERARCHY")
+    print("=" * 60)
+
+    group_hierarchy = {}
+
+    for relationship in normalized_relationships:
+
+        # Only approved GROUP relationships
+        if relationship.get("Hierarchy_Type") != "GROUP":
+            continue
+
+        if relationship.get("Review_Status") != "Approved":
+            continue
+
+        # Only technically validated relationships
+        if relationship.get("Validation_Status") != "Entity Reference Found":
+            continue
+
+        group_id = relationship["From_Node"]
+        entity_id = relationship["To_Node"]
+
+        if group_id not in group_hierarchy:
+            group_hierarchy[group_id] = []
+
+        if entity_id not in group_hierarchy[group_id]:
+            group_hierarchy[group_id].append(entity_id)
+
+    # Display final groups
+    for group_id, members in group_hierarchy.items():
+
+        print(f"\nGroup: {group_id}")
+        print("Members:")
+
+        for member in members:
+            print("  -", member)
+
+    print("\n" + "=" * 60)
+    print("GROUP HIERARCHY SUMMARY")
+    print("=" * 60)
+
+    print("Total Groups:", len(group_hierarchy))
+
+    total_members = sum(
+        len(members)
+        for members in group_hierarchy.values()
+    )
+
+    print("Total Group Members:", total_members)
+
+    return group_hierarchy
+
+
 # ==================================================
 # MAIN FUNCTION
 # Purpose:
 # Execute all hierarchy discovery steps in order.
 # ==================================================
+
 
 def main():
 
@@ -2053,6 +3215,7 @@ def main():
     file_paths = select_excel_files()
 
     if not file_paths:
+        print("No Excel files selected.")
         return
 
     # STEP 2: Read Excel data
@@ -2067,30 +3230,162 @@ def main():
     # STEP 5: Detect possible Primary Keys
     detect_keys(all_data)
 
+    # STEP 6: Discover relationships
     discovered_relationships = discover_relationships(all_data)
+
     print("\nSTRUCTURED DISCOVERY OUTPUT")
     print(discovered_relationships)
-    groups = group_related_tables(all_data)
-    # Multi-table relationship normalization
-    multi_table_relationships = normalize_multi_table_relationships(all_data)
 
-    # Validate the multi-table relationships
+    # STEP 7: Join intermediate relationship detail tables
+    enriched_relationships = join_intermediate_relationship_tables(
+        all_data,
+        discovered_relationships
+    )
+
+    print("\nDEBUG: ENRICHED RELATIONSHIP COUNT")
+    print(len(enriched_relationships))
+
+    if enriched_relationships:
+        print("\nDEBUG: FIRST ENRICHED RECORD")
+        print(enriched_relationships[0])
+
+    # STEP 8: Group related datasets
+    groups = group_related_tables(all_data)
+
+    # STEP 9: Normalize relationship records
+    multi_table_relationships = normalize_multi_table_relationships(
+        all_data,
+        discovered_relationships
+    )
+
+    # STEP 10: Merge intermediate detail attributes
+    print("\n" + "=" * 60)
+    print("MERGING RELATIONSHIP DETAIL ATTRIBUTES")
+    print("=" * 60)
+
+    table_columns = {
+        table_name: table_data["columns"]
+        for table_name, table_data in all_data.items()
+    }
+
+    # Create lookup using source table and original source record
+    enriched_lookup = {}
+
+    for item in enriched_relationships:
+
+        if item.get("Join_Status") != "Matched":
+            continue
+
+        source_table = item.get("Source_Table")
+        source_record = item.get("Source_Record")
+
+        if source_table is None or source_record is None:
+            continue
+
+        source_columns = table_columns.get(source_table, [])
+        join_column = item.get("Join_Source_Column")
+
+        if join_column not in source_columns:
+            continue
+
+        join_index = source_columns.index(join_column)
+
+        if join_index >= len(source_record):
+            continue
+
+        join_key = str(source_record[join_index]).strip()
+
+        enriched_lookup[
+            (source_table, join_key)
+        ] = item.get("Detail_Attributes", {})
+
+    merged_count = 0
+    unmatched_count = 0
+
+    for relationship in multi_table_relationships:
+
+        source_table = relationship.get("Source_Table")
+        source_record = relationship.get("Source_Record", [])
+
+        source_columns = table_columns.get(source_table, [])
+
+        relationship["Relationship_Attributes"] = {}
+
+        matched_detail = False
+
+        for item in enriched_relationships:
+
+            if item.get("Join_Status") != "Matched":
+                continue
+
+            if item.get("Source_Table") != source_table:
+                continue
+
+            if item.get("Source_Record") != source_record:
+                continue
+
+            join_key = item.get("Join_Key")
+
+            attributes = enriched_lookup.get(
+                (source_table, str(join_key).strip())
+            )
+
+            if attributes is not None:
+
+                relationship["Relationship_Attributes"] = attributes
+                relationship["Relationship_ID"] = join_key
+
+                merged_count += 1
+                matched_detail = True
+
+            break
+
+        if not matched_detail:
+            unmatched_count += 1
+
+    print("Relationships enriched:", merged_count)
+    print("Relationships without details:", unmatched_count)
+
+    attribute_profiles = profile_relationship_attributes(
+        multi_table_relationships
+    )
+
+    multi_table_relationships = detect_excel_serial_dates(
+        multi_table_relationships
+    )
+    multi_table_relationships = classify_relationship_semantics(
+        multi_table_relationships
+    )
+    if multi_table_relationships:
+        print("\nDEBUG: FIRST MERGED RELATIONSHIP")
+        print(multi_table_relationships[0])
+
+    # STEP 11: Validate normalized relationships
     validated_multi_table_relationships = validate_normalized_relationships(
         multi_table_relationships,
         all_data
     )
 
+    # STEP 12: Classify relationships
     classified_relationships = classify_multi_table_relationships(
-        multi_table_relationships,
+        validated_multi_table_relationships,
         all_data
     )
-    multi_table_relationships = business_review_relationships(
-        multi_table_relationships
-    )
 
+    # STEP 13: Business review
+    reviewed_relationships = business_review_relationships(
+        classified_relationships
+    )
+    hierarchy_graph = build_hierarchy_graph(
+        reviewed_relationships
+    )
+    graph_validation = validate_hierarchy_graph(
+        hierarchy_graph
+    )
+    # STEP 14: Final summary
     print("\nFINAL CLASSIFICATION SUMMARY")
 
-    for relationship in classified_relationships:
+    for relationship in reviewed_relationships:
         print(
             f'{relationship["From_Node"]} -> '
             f'{relationship["To_Node"]} | '
@@ -2100,8 +3395,6 @@ def main():
         )
 
     print("\nData discovery completed!")
-
-
 
 
 # ==================================================
