@@ -60,7 +60,7 @@ def display_project_information(config):
     print("DYNAMIC HIERARCHY ENGINE")
     print("========================================")
 
-    print("\nProject Initialization Successful")
+    print("\nInitialization Successful")
 
     print("\nConfiguration Object:")
 
@@ -381,6 +381,7 @@ def configure_hierarchy_details(config):
 # 8. USER ENTITY CONFIGURATION
 # ============================================================
 
+
 def configure_entity_details(config):
 
     print("\n========================================")
@@ -392,89 +393,117 @@ def configure_entity_details(config):
     if not sheets:
         raise ValueError("No source sheets available.")
 
-    # Display all discovered sheets
+    # Display all available entity source sheets.
     print("\nAvailable Entity Sources:")
 
     for index, sheet in enumerate(sheets, start=1):
-
         print(
             f"{index}. {sheet['sheet_name']} "
             f"({sheet['total_records']} records)"
         )
 
-    # Ask user to select the entity source
+    # Ask how many entity source sheets the user wants to configure.
     while True:
-
         try:
-
-            choice = int(
-                input("\nSelect Entity Source Sheet: ")
+            total_sources = int(
+                input("\nHow many Entity Source Sheets do you want to select? ")
             )
 
-            if 1 <= choice <= len(sheets):
-                selected_sheet = sheets[choice - 1]
+            if 1 <= total_sources <= len(sheets):
                 break
 
-            print("Invalid selection. Please select a listed number.")
+            print(f"Please enter a number between 1 and {len(sheets)}.")
 
         except ValueError:
-
             print("Please enter a valid number.")
 
-    # Get columns from the selected sheet
-    columns = selected_sheet["columns"]
+    # Store each selected entity source and its ID column.
+    entity_sources = []
+    selected_sheet_names = []
 
-    if not columns:
-        raise ValueError("No columns found in the selected sheet.")
+    for source_number in range(1, total_sources + 1):
 
-    # Display available columns
-    print("\nAvailable Entity ID Columns:")
+        print(f"\nConfigure Entity Source {source_number}")
 
-    for index, column in enumerate(columns, start=1):
+        # Ask the user to select a source sheet.
+        while True:
+            try:
+                choice = int(
+                    input("\nSelect Entity Source Sheet: ")
+                )
 
-        print(
-            f"{index}. {column['column_name']}"
-        )
+                if 1 <= choice <= len(sheets):
 
-    # Ask user to select the entity identifier column
-    while True:
+                    selected_sheet = sheets[choice - 1]
 
-        try:
+                    if selected_sheet["sheet_name"] in selected_sheet_names:
+                        print("This sheet is already selected.")
+                        continue
 
-            choice = int(
-                input("\nSelect Entity ID Column: ")
-            )
+                    break
 
-            if 1 <= choice <= len(columns):
-                selected_column = columns[choice - 1]
-                break
+                print("Invalid selection. Please select a listed number.")
 
-            print("Invalid selection. Please select a listed number.")
+            except ValueError:
+                print("Please enter a valid number.")
 
-        except ValueError:
+        selected_sheet_names.append(selected_sheet["sheet_name"])
 
-            print("Please enter a valid number.")
+        # Get columns from the selected sheet.
+        columns = selected_sheet["columns"]
 
-    # Store user-defined entity configuration
+        if not columns:
+            raise ValueError("No columns found in the selected sheet.")
+
+        # Display available Entity ID columns.
+        print("\nAvailable Entity ID Columns:")
+
+        for index, column in enumerate(columns, start=1):
+            print(f"{index}. {column['column_name']}")
+
+        # Ask the user to select the Entity ID column.
+        while True:
+            try:
+                choice = int(
+                    input("\nSelect Entity ID Column: ")
+                )
+
+                if 1 <= choice <= len(columns):
+                    selected_column = columns[choice - 1]
+                    break
+
+                print("Invalid selection. Please select a listed number.")
+
+            except ValueError:
+                print("Please enter a valid number.")
+
+        # Save this entity source configuration.
+        entity_sources.append({
+            "source_table": selected_sheet["sheet_name"],
+            "entity_id_column": selected_column["column_name"]
+        })
+
+    # Save all selected entity sources.
+    config["entity_configuration"]["sources"] = entity_sources
+
+    # Preserve legacy fields for existing single-source functionality.
     config["entity_configuration"]["source_table"] = (
-        selected_sheet["sheet_name"]
+        entity_sources[0]["source_table"]
     )
 
     config["entity_configuration"]["entity_id_column"] = (
-        selected_column["column_name"]
+        entity_sources[0]["entity_id_column"]
     )
 
     print("\nEntity Configuration Saved Successfully.")
 
-    print(
-        "Entity Source:",
-        config["entity_configuration"]["source_table"]
-    )
+    print("\nConfigured Entity Sources:")
 
-    print(
-        "Entity ID Column:",
-        config["entity_configuration"]["entity_id_column"]
-    )
+    for source in entity_sources:
+        print(
+            "Source:", source["source_table"],
+            "| Entity ID Column:", source["entity_id_column"]
+        )
 
 
 # ============================================================
@@ -483,6 +512,7 @@ def configure_entity_details(config):
 
 # Ask the user to select the relationship source
 # and define the From and To columns.
+
 
 def configure_relationship_details(config):
 
@@ -495,129 +525,144 @@ def configure_relationship_details(config):
     if not sheets:
         raise ValueError("No source sheets available.")
 
-    # Display all available relationship sources.
-    print("\nAvailable Relationship Sources:")
-
-    for index, sheet in enumerate(sheets, start=1):
-
-        print(
-            f"{index}. {sheet['sheet_name']} "
-            f"({sheet['total_records']} records)"
-        )
-
-    # Ask user to select relationship source.
+    # Ask how many relationship source sheets the user wants.
     while True:
-
         try:
-
-            choice = int(
-                input("\nSelect Relationship Source Sheet: ")
+            source_count = int(
+                input("\nHow many Relationship Source Sheets? ")
             )
 
-            if 1 <= choice <= len(sheets):
-                selected_sheet = sheets[choice - 1]
+            if 1 <= source_count <= len(sheets):
                 break
-
-            print("Invalid selection. Please select a listed number.")
-
-        except ValueError:
 
             print("Please enter a valid number.")
 
-    # Get available columns from selected sheet.
-    columns = selected_sheet["columns"]
-
-    if len(columns) < 2:
-        raise ValueError(
-            "At least two columns are required for a relationship."
-        )
-
-    # Display available columns.
-    print("\nAvailable Relationship Columns:")
-
-    for index, column in enumerate(columns, start=1):
-
-        print(
-            f"{index}. {column['column_name']}"
-        )
-
-    # Ask user to select From Column.
-    while True:
-
-        try:
-
-            choice = int(
-                input("\nSelect From Column: ")
-            )
-
-            if 1 <= choice <= len(columns):
-                from_column = columns[choice - 1]["column_name"]
-                break
-
-            print("Invalid selection. Please select a listed number.")
-
         except ValueError:
-
             print("Please enter a valid number.")
 
-    # Ask user to select To Column.
-    while True:
+    relationship_sources = []
+    selected_sheet_names = []
 
-        try:
+    # Configure each relationship source independently.
+    for source_number in range(source_count):
 
-            choice = int(
-                input("\nSelect To Column: ")
+        print("\n----------------------------------------")
+        print(f"RELATIONSHIP SOURCE {source_number + 1}")
+        print("----------------------------------------")
+
+        print("\nAvailable Relationship Sources:")
+
+        for index, sheet in enumerate(sheets, start=1):
+            print(
+                f"{index}. {sheet['sheet_name']} "
+                f"({sheet['total_records']} records)"
             )
 
-            if 1 <= choice <= len(columns):
+        # Select a relationship source sheet.
+        while True:
+            try:
+                choice = int(
+                    input("\nSelect Relationship Source Sheet: ")
+                )
 
-                to_column = columns[choice - 1]["column_name"]
+                if 1 <= choice <= len(sheets):
+                    selected_sheet = sheets[choice - 1]
 
-                if to_column == from_column:
+                    if selected_sheet["sheet_name"] in selected_sheet_names:
+                        print("This sheet is already selected.")
+                        continue
 
-                    print(
-                        "From Column and To Column cannot be the same."
+                    selected_sheet_names.append(
+                        selected_sheet["sheet_name"]
                     )
+                    break
 
-                    continue
+                print("Invalid selection.")
 
-                break
+            except ValueError:
+                print("Please enter a valid number.")
 
-            print("Invalid selection. Please select a listed number.")
+        columns = selected_sheet["columns"]
 
-        except ValueError:
+        if len(columns) < 2:
+            raise ValueError(
+                "At least two columns are required for a relationship."
+            )
 
-            print("Please enter a valid number.")
+        print("\nAvailable Relationship Columns:")
 
-    # Store user-defined relationship configuration.
+        for index, column in enumerate(columns, start=1):
+            print(f"{index}. {column['column_name']}")
+
+        # Select From Column.
+        while True:
+            try:
+                choice = int(input("\nSelect From Column: "))
+
+                if 1 <= choice <= len(columns):
+                    from_column = columns[choice - 1]["column_name"]
+                    break
+
+                print("Invalid selection.")
+
+            except ValueError:
+                print("Please enter a valid number.")
+
+        # Select To Column.
+        while True:
+            try:
+                choice = int(input("\nSelect To Column: "))
+
+                if 1 <= choice <= len(columns):
+                    to_column = columns[choice - 1]["column_name"]
+
+                    if to_column == from_column:
+                        print(
+                            "From Column and To Column cannot be the same."
+                        )
+                        continue
+
+                    break
+
+                print("Invalid selection.")
+
+            except ValueError:
+                print("Please enter a valid number.")
+
+        # Save configuration for this relationship source.
+        relationship_sources.append({
+            "source_table": selected_sheet["sheet_name"],
+            "from_column": from_column,
+            "to_column": to_column,
+            "relationship_attributes": []
+        })
+
+    # Store all relationship source configurations.
+    config["relationship_configuration"]["sources"] = (
+        relationship_sources
+    )
+
+    # Preserve the first source in legacy configuration fields.
+    first_source = relationship_sources[0]
+
     config["relationship_configuration"]["source_table"] = (
-        selected_sheet["sheet_name"]
+        first_source["source_table"]
     )
 
     config["relationship_configuration"]["from_column"] = (
-        from_column
+        first_source["from_column"]
     )
 
     config["relationship_configuration"]["to_column"] = (
-        to_column
+        first_source["to_column"]
     )
 
     print("\nRelationship Configuration Saved Successfully.")
 
-    print(
-        "Relationship Source:",
-        config["relationship_configuration"]["source_table"]
-    )
+    print("\nConfigured Relationship Sources:")
 
-    print(
-        "From Column:",
-        config["relationship_configuration"]["from_column"]
-    )
-
-    print(
-        "To Column:",
-        config["relationship_configuration"]["to_column"]
-    )
+    for source in relationship_sources:
+        print(source)
 
 
 # ============================================================
@@ -635,105 +680,105 @@ def configure_relationship_attributes(config):
 
     relationship_config = config["relationship_configuration"]
 
-    source_name = relationship_config["source_table"]
+    # Get all configured relationship sources.
+    relationship_sources = relationship_config.get("sources", [])
 
-    # Find the selected relationship source sheet.
-    selected_sheet = next(
-        sheet
-        for sheet in config["source_configuration"]["sheets"]
-        if sheet["sheet_name"] == source_name
-    )
+    # Backward compatibility for older single-source configuration.
+    if not relationship_sources and relationship_config.get("source_table"):
 
-    columns = selected_sheet["columns"]
+        relationship_sources = [{
+            "source_table": relationship_config["source_table"],
+            "from_column": relationship_config["from_column"],
+            "to_column": relationship_config["to_column"],
+            "relationship_attributes": []
+        }]
 
-    # Exclude the already selected From and To columns.
-    from_column = relationship_config["from_column"]
-    to_column = relationship_config["to_column"]
+        relationship_config["sources"] = relationship_sources
 
-    available_columns = [
-        column["column_name"]
-        for column in columns
-        if column["column_name"] not in [from_column, to_column]
-    ]
+    sheets = config["source_configuration"]["sheets"]
 
-    if not available_columns:
+    # Configure attributes separately for every relationship source.
+    for source in relationship_sources:
 
-        print("\nNo additional columns available.")
+        source_name = source["source_table"]
 
-        return
+        selected_sheet = next(
+            sheet for sheet in sheets
+            if sheet["sheet_name"] == source_name
+        )
 
-    print("\nAvailable Additional Columns:")
+        columns = selected_sheet["columns"]
 
-    for index, column_name in enumerate(
-        available_columns,
-        start=1
-    ):
-
-        print(f"{index}. {column_name}")
-
-    print("\nSelect additional relationship attributes.")
-    print("Enter multiple numbers separated by commas.")
-    print("Enter 0 to skip.")
-
-    while True:
-
-        choice = input(
-            "\nSelect Relationship Attributes: "
-        ).strip()
-
-        if choice == "0":
-
-            selected_attributes = []
-
-            break
-
-        try:
-
-            selected_numbers = [
-                int(value.strip())
-                for value in choice.split(",")
+        # Exclude the From and To columns from additional attributes.
+        available_columns = [
+            column["column_name"]
+            for column in columns
+            if column["column_name"] not in [
+                source["from_column"],
+                source["to_column"]
             ]
+        ]
 
-            if not selected_numbers:
+        print("\n----------------------------------------")
+        print(f"Relationship Source: {source_name}")
+        print("----------------------------------------")
 
-                print("Please enter a selection or 0 to skip.")
+        if not available_columns:
+            print("No additional relationship attributes available.")
+            source["relationship_attributes"] = []
+            continue
 
-                continue
+        print("\nAvailable Additional Columns:")
 
-            if len(set(selected_numbers)) != len(selected_numbers):
+        for index, column in enumerate(available_columns, start=1):
+            print(f"{index}. {column}")
 
-                print("Duplicate selections are not allowed.")
+        print("0. Skip")
 
-                continue
+        while True:
 
-            if any(
-                number < 1 or number > len(available_columns)
-                for number in selected_numbers
-            ):
+            choice = input(
+                "\nSelect Relationship Attributes "
+                "(comma-separated numbers): "
+            ).strip()
 
-                print("Invalid selection. Please select listed numbers.")
+            if choice == "0" or choice == "":
+                selected_attributes = []
+                break
 
-                continue
+            try:
+                selected_numbers = [
+                    int(number.strip())
+                    for number in choice.split(",")
+                ]
 
-            selected_attributes = [
-                available_columns[number - 1]
-                for number in selected_numbers
-            ]
+                if (
+                    len(selected_numbers) != len(set(selected_numbers))
+                    or any(
+                        number < 1 or number > len(available_columns)
+                        for number in selected_numbers
+                    )
+                ):
+                    print("Please enter valid column numbers.")
+                    continue
 
-            break
+                selected_attributes = [
+                    available_columns[number - 1]
+                    for number in selected_numbers
+                ]
 
-        except ValueError:
+                break
 
-            print("Enter valid numbers separated by commas.")
+            except ValueError:
+                print("Please enter valid numbers separated by commas.")
 
-    # Save selected relationship attributes.
-    relationship_config["relationship_attributes"] = (
-        selected_attributes
-    )
+        # Save attributes against their own relationship source.
+        source["relationship_attributes"] = selected_attributes
 
-    print("\nRelationship Attributes Saved:")
+        print("\nSaved Attributes:")
+        print(source["relationship_attributes"])
 
-    print(relationship_config["relationship_attributes"])
+    print("\nRelationship Attributes Configuration Completed.")
 
 # ============================================================
 # 
@@ -742,129 +787,136 @@ def configure_relationship_attributes(config):
 
 def extract_hierarchy_data(config):
 
-    # Read entity and relationship configuration.
-    entity_config = config["entity_configuration"]
-    relationship_config = config["relationship_configuration"]
+    print("\n========================================")
+    print("CONFIGURATION-BASED DATA EXTRACTION")
+    print("========================================")
 
-    # Read all discovered sheet metadata.
-    sheet_profiles = config["source_configuration"]["sheets"]
-
-    # Get configured sheet names.
-    entity_sheet_name = entity_config["source_table"]
-    relationship_sheet_name = relationship_config["source_table"]
-
-    # Get configured column names.
-    entity_id_column = entity_config["entity_id_column"]
-
-    from_column = relationship_config["from_column"]
-    to_column = relationship_config["to_column"]
-
-    relationship_attributes = relationship_config["relationship_attributes"]
-
-    # Find the entity sheet selected by the user.
-    entity_sheet = next(
-        (
-            sheet for sheet in sheet_profiles
-            if sheet["sheet_name"] == entity_sheet_name
-        ),
-        None
+    workbook = load_workbook(
+        config["source_configuration"]["source_file"],
+        data_only=True
     )
 
-    # Find the relationship sheet selected by the user.
-    relationship_sheet = next(
-        (
-            sheet for sheet in sheet_profiles
-            if sheet["sheet_name"] == relationship_sheet_name
-        ),
-        None
-    )
+    # ----------------------------------------
+    # STEP 1: Extract entities from all sources
+    # ----------------------------------------
 
-    # Stop if a configured sheet cannot be found.
-    if entity_sheet is None:
-        raise ValueError("Configured entity sheet was not found.")
-
-    if relationship_sheet is None:
-        raise ValueError("Configured relationship sheet was not found.")
-
-    # Read source records from the selected sheets.
-    entity_records = entity_sheet["records"]
-    relationship_records = relationship_sheet["records"]
-
-    # Validate that configured columns exist.
-    
-    # Extract actual column names from profiling metadata.
-    entity_columns = [
-        column["column_name"]
-        for column in entity_sheet["columns"]
-    ]
-
-    relationship_columns = [
-        column["column_name"]
-        for column in relationship_sheet["columns"]
-    ]
-
-    # Validate configured entity ID column.
-    if entity_id_column not in entity_columns:
-        raise ValueError(
-            f"Entity ID column '{entity_id_column}' was not found."
-        )
-
-    # Validate configured relationship columns.
-    for column in [from_column, to_column] + relationship_attributes:
-
-        if column not in relationship_columns:
-            raise ValueError(
-                f"Relationship column '{column}' was not found."
-            )
-
-    # Extract entity records using the configured entity ID.
     entities = []
 
-    for record in entity_records:
+    entity_config = config["entity_configuration"]
 
-        entities.append({
+    entity_sources = entity_config.get("sources", [])
 
-            "entity_id": record.get(entity_id_column),
+    # Backward compatibility for single entity source.
+    if not entity_sources and entity_config.get("source_table"):
 
-            "source_record": record
+        entity_sources = [{
+            "source_table": entity_config["source_table"],
+            "entity_id_column": entity_config["entity_id_column"]
+        }]
 
-        })
+    for source in entity_sources:
 
-    # Extract relationship records using configured columns.
+        sheet_name = source["source_table"]
+        entity_id_column = source["entity_id_column"]
+
+        worksheet = workbook[sheet_name]
+
+        headers = [
+            cell.value
+            for cell in worksheet[1]
+        ]
+
+        for row in worksheet.iter_rows(min_row=2, values_only=True):
+
+            record = dict(zip(headers, row))
+
+            entities.append({
+                "entity_id": record.get(entity_id_column),
+                "entity_source": sheet_name,
+                "source_record": record
+            })
+
+    # ----------------------------------------
+    # STEP 2: Extract relationships from all sources
+    # ----------------------------------------
+
     relationships = []
 
-    for record in relationship_records:
+    relationship_config = config["relationship_configuration"]
 
-        attributes = {}
+    relationship_sources = relationship_config.get("sources", [])
 
-        # Extract optional relationship attributes.
-        for attribute in relationship_attributes:
+    # Backward compatibility for single relationship source.
+    if not relationship_sources and relationship_config.get("source_table"):
 
-            attributes[attribute] = record.get(attribute)
+        relationship_sources = [{
+            "source_table": relationship_config["source_table"],
+            "from_column": relationship_config["from_column"],
+            "to_column": relationship_config["to_column"],
+            "relationship_attributes": relationship_config.get(
+                "relationship_attributes", []
+            )
+        }]
 
-        relationships.append({
+    for source in relationship_sources:
 
-            "from_id": record.get(from_column),
+        sheet_name = source["source_table"]
+        from_column = source["from_column"]
+        to_column = source["to_column"]
 
-            "to_id": record.get(to_column),
+        selected_attributes = source.get(
+            "relationship_attributes", []
+        )
 
-            "attributes": attributes,
+        worksheet = workbook[sheet_name]
 
-            "source_record": record
+        headers = [
+            cell.value
+            for cell in worksheet[1]
+        ]
 
-        })
+        for row in worksheet.iter_rows(min_row=2, values_only=True):
 
-    # Return a common data structure for all hierarchy types.
-    extracted_data = {
+            record = dict(zip(headers, row))
 
+            attributes = {
+                attribute: record.get(attribute)
+                for attribute in selected_attributes
+            }
+
+            # Skip records where the parent ID is missing or NULL.
+            if (
+                record.get(from_column) is None
+                or str(record.get(from_column)).strip().upper() in ["", "NULL", "NONE"]
+            ):
+                continue
+
+            relationships.append({
+                "from_id": record.get(from_column),
+                "to_id": record.get(to_column),
+                "attributes": attributes,
+                "relationship_source": sheet_name,
+                "source_record": record
+            })
+
+    workbook.close()
+
+    # ----------------------------------------
+    # STEP 3: Return extracted hierarchy data
+    # ----------------------------------------
+
+    print(f"Total Entities: {len(entities)}")
+    print(f"Total Relationships: {len(relationships)}")
+
+    print("\nRelationship Records Extracted From:")
+
+    for source in relationship_sources:
+        print(source["source_table"])
+
+    return {
         "entities": entities,
-
         "relationships": relationships
-
     }
-
-    return extracted_data
-
 
 
 def validate_hierarchy_data(extracted_data, config):
@@ -926,6 +978,7 @@ def validate_hierarchy_data(extracted_data, config):
 
             entity_ids.add(normalized_id)
 
+    
     # Count valid Tree root relationships.
     root_relationship_count = 0
 
@@ -938,27 +991,48 @@ def validate_hierarchy_data(extracted_data, config):
         from_missing = is_missing_identifier(from_id)
         to_missing = is_missing_identifier(to_id)
 
-        # A missing From ID is allowed for a Tree root.
-        if from_missing:
+        # TREE: A missing endpoint can represent a root.
+        if hierarchy_type == "TREE" and (from_missing or to_missing):
 
-            if hierarchy_type == "TREE" and not to_missing:
+            # Both IDs missing is invalid.
+            if from_missing and to_missing:
 
-                root_relationship_count += 1
+                errors.append(
+                    f"Relationship record {index}: "
+                    "Both From ID and To ID are missing."
+                )
 
             else:
 
-                errors.append(
-                    f"Relationship record {index}: From ID is missing."
-                )
+                root_relationship_count += 1
 
-        # To ID must always be present.
+                # The present ID must exist in entity records.
+                root_id = to_id if from_missing else from_id
+
+                if normalize_identifier(root_id) not in entity_ids:
+
+                    errors.append(
+                        f"Relationship record {index}: "
+                        f"Root ID '{root_id}' does not exist."
+                    )
+
+            # Do not validate a root row as a normal relationship.
+            continue
+
+        # Non-TREE relationships require both IDs.
+        if from_missing:
+
+            errors.append(
+                f"Relationship record {index}: From ID is missing."
+            )
+
         if to_missing:
 
             errors.append(
                 f"Relationship record {index}: To ID is missing."
             )
 
-        # Check whether From ID exists in entity records.
+        # Check whether From ID exists.
         if not from_missing:
 
             if normalize_identifier(from_id) not in entity_ids:
@@ -968,7 +1042,7 @@ def validate_hierarchy_data(extracted_data, config):
                     f"From ID '{from_id}' does not exist."
                 )
 
-        # Check whether To ID exists in entity records.
+        # Check whether To ID exists.
         if not to_missing:
 
             if normalize_identifier(to_id) not in entity_ids:
@@ -987,7 +1061,96 @@ def validate_hierarchy_data(extracted_data, config):
                     f"Relationship record {index}: "
                     f"Self-reference found for ID '{from_id}'."
                 )
+
+        # Check for self-referencing relationships.
+        if not from_missing and not to_missing:
+
+            if normalize_identifier(from_id) == normalize_identifier(to_id):
+
+                errors.append(
+                    f"Relationship record {index}: "
+                    f"Self-reference found for ID '{from_id}'."
+                )
+      
     
+    # Apply the one-parent rule only to TREE hierarchies.
+    if hierarchy_type == "TREE":
+
+        # Identify relationship direction for each source.
+        source_directions = {}
+
+        for relationship in relationships:
+
+            source_name = relationship["relationship_source"]
+
+            from_id = relationship["from_id"]
+            to_id = relationship["to_id"]
+
+            from_missing = is_missing_identifier(from_id)
+            to_missing = is_missing_identifier(to_id)
+
+            # Missing From means From is the parent column.
+            if from_missing and not to_missing:
+                source_directions[source_name] = "FROM_PARENT"
+
+            # Missing To means To is the parent column.
+            elif to_missing and not from_missing:
+                source_directions[source_name] = "TO_PARENT"
+
+        # Store the parent assigned to each child.
+        child_parent_map = {}
+
+        # Check every relationship.
+        for relationship in relationships:
+
+            source_name = relationship["relationship_source"]
+
+            from_id = relationship["from_id"]
+            to_id = relationship["to_id"]
+
+            # Skip root records and missing identifiers.
+            if (
+                is_missing_identifier(from_id)
+                or is_missing_identifier(to_id)
+            ):
+                continue
+
+            # Get the direction identified for this source.
+            direction = source_directions.get(
+                source_name,
+                "FROM_PARENT"
+            )
+
+            # Identify parent and child according to direction.
+            if direction == "TO_PARENT":
+
+                child_id = normalize_identifier(from_id)
+                parent_id = normalize_identifier(to_id)
+
+            else:
+
+                parent_id = normalize_identifier(from_id)
+                child_id = normalize_identifier(to_id)
+
+            # Check whether this child already has a different parent.
+            if child_id in child_parent_map:
+
+                existing_parent = child_parent_map[child_id]
+
+                if existing_parent != parent_id:
+
+                    errors.append(
+                        f"TREE validation error: Child '{child_id}' "
+                        f"has multiple parents: '{existing_parent}' "
+                        f"and '{parent_id}'. "
+                        "Each child can have only one parent."
+                    )
+
+            else:
+
+                # Save the child's first parent.
+                child_parent_map[child_id] = parent_id
+
 
     # Check for duplicate relationships.
     seen_relationships = set()
@@ -1168,6 +1331,7 @@ def validate_hierarchy_data(extracted_data, config):
     return validation_report
 
 
+
 def process_tree_hierarchy(entities, relationships):
 
     # Create a node for every entity.
@@ -1183,24 +1347,107 @@ def process_tree_hierarchy(entities, relationships):
             "children": []
         }
 
-    # Store root entities.
+    # Store root entities and child IDs.
     roots = []
+    child_ids = set()
+
+    # Identify relationship direction for each source.
+    source_directions = {}
+
+    for relationship in relationships:
+
+        source_name = relationship["relationship_source"]
+
+        from_id = relationship["from_id"]
+        to_id = relationship["to_id"]
+
+        from_missing = (
+            from_id is None
+            or str(from_id).strip().upper() in [
+                "", "NULL", "NONE", "NAN", "N/A"
+            ]
+        )
+
+        to_missing = (
+            to_id is None
+            or str(to_id).strip().upper() in [
+                "", "NULL", "NONE", "NAN", "N/A"
+            ]
+        )
+
+        # Identify direction using the root record.
+        if from_missing and not to_missing:
+
+            source_directions[source_name] = "FROM_PARENT"
+
+        elif to_missing and not from_missing:
+
+            source_directions[source_name] = "TO_PARENT"
 
     # Connect parent and child entities.
     for relationship in relationships:
 
-        parent_id = relationship["from_id"]
-        child_id = relationship["to_id"]
+        source_name = relationship["relationship_source"]
 
-        # Skip the root relationship because it has no parent.
-        if parent_id is None or str(parent_id).strip().upper() in [
-            "", "NULL", "NONE", "NAN", "N/A"
-        ]:
-            roots.append(str(child_id).strip())
+        from_id = relationship["from_id"]
+        to_id = relationship["to_id"]
+
+        from_missing = (
+            from_id is None
+            or str(from_id).strip().upper() in [
+                "", "NULL", "NONE", "NAN", "N/A"
+            ]
+        )
+
+        to_missing = (
+            to_id is None
+            or str(to_id).strip().upper() in [
+                "", "NULL", "NONE", "NAN", "N/A"
+            ]
+        )
+
+        # Determine relationship direction.
+        direction = source_directions.get(
+            source_name,
+            "FROM_PARENT"
+        )
+
+        # Handle root records.
+        if from_missing or to_missing:
+
+            if direction == "TO_PARENT" and not from_missing:
+
+                root_id = str(from_id).strip()
+
+            elif direction == "FROM_PARENT" and not to_missing:
+
+                root_id = str(to_id).strip()
+
+            else:
+                continue
+
+            if root_id in nodes and root_id not in roots:
+                roots.append(root_id)
+
             continue
 
-        parent_id = str(parent_id).strip()
-        child_id = str(child_id).strip()
+        # Identify parent and child.
+        if direction == "TO_PARENT":
+
+            child_id = str(from_id).strip()
+            parent_id = str(to_id).strip()
+
+        else:
+
+            parent_id = str(from_id).strip()
+            child_id = str(to_id).strip()
+
+        # Skip IDs that do not exist in entity nodes.
+        if parent_id not in nodes or child_id not in nodes:
+            continue
+
+        # Record entities that have a parent.
+        child_ids.add(child_id)
 
         # Add child to its parent.
         nodes[parent_id]["children"].append({
@@ -1208,66 +1455,16 @@ def process_tree_hierarchy(entities, relationships):
             "attributes": relationship["attributes"]
         })
 
+    # Identify roots that have no parent.
+    for entity_id in nodes:
+
+        if entity_id not in child_ids and entity_id not in roots:
+
+            roots.append(entity_id)
+
     return {
         "roots": roots,
         "nodes": nodes
-    }
-
-
-def process_group_hierarchy(entities, relationships):
-
-    # Create an adjacency list for all entities.
-    adjacency = {}
-
-    for entity in entities:
-
-        entity_id = str(entity["entity_id"]).strip()
-
-        adjacency[entity_id] = set()
-
-    # Group relationships are treated as undirected connections.
-    for relationship in relationships:
-
-        from_id = str(relationship["from_id"]).strip()
-        to_id = str(relationship["to_id"]).strip()
-
-        adjacency[from_id].add(to_id)
-        adjacency[to_id].add(from_id)
-
-    # Find connected entities using graph traversal.
-    visited = set()
-    groups = []
-
-    for entity_id in adjacency:
-
-        if entity_id in visited:
-            continue
-
-        pending = [entity_id]
-        members = []
-
-        while pending:
-
-            current_id = pending.pop()
-
-            if current_id in visited:
-                continue
-
-            visited.add(current_id)
-            members.append(current_id)
-
-            for connected_id in adjacency[current_id]:
-
-                if connected_id not in visited:
-                    pending.append(connected_id)
-
-        groups.append({
-            "group_id": f"GROUP_{len(groups) + 1:03d}",
-            "members": members
-        })
-
-    return {
-        "groups": groups
     }
 
 
@@ -1538,7 +1735,7 @@ if __name__ == "__main__":
         print(hierarchy_config)
 
         print("\n========================================")
-        print("SOURCE PROFILING COMPLETED")
+        print("COMPLETED")
         print("========================================")
 
     except Exception as error:
