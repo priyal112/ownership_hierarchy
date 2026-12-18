@@ -919,19 +919,20 @@ def extract_hierarchy_data(config):
     }
 
 
+
 def validate_hierarchy_data(extracted_data, config):
 
-    # Store validation errors.
+    # Store all validation errors.
     errors = []
 
-    # Read configured hierarchy type.
+    # Read hierarchy type.
     hierarchy_type = config["hierarchy_type"]
 
     # Read extracted entities and relationships.
     entities = extracted_data["entities"]
     relationships = extracted_data["relationships"]
 
-    # Identify values that represent missing IDs.
+    # Identify missing identifier values.
     def is_missing_identifier(value):
 
         if value is None:
@@ -944,19 +945,21 @@ def validate_hierarchy_data(extracted_data, config):
 
         return False
 
-    # Normalize IDs for consistent comparison.
+    # Normalize identifiers for comparison.
     def normalize_identifier(value):
 
         return str(value).strip()
 
-    # Collect valid entity IDs.
+    # ------------------------------------------------
+    # 1. Validate Entity IDs.
+    # ------------------------------------------------
+
     entity_ids = set()
 
     for index, entity in enumerate(entities, start=1):
 
         entity_id = entity["entity_id"]
 
-        # Check for missing entity ID.
         if is_missing_identifier(entity_id):
 
             errors.append(
@@ -967,22 +970,23 @@ def validate_hierarchy_data(extracted_data, config):
 
         normalized_id = normalize_identifier(entity_id)
 
-        # Check for duplicate entity ID.
         if normalized_id in entity_ids:
 
             errors.append(
-                f"Entity record {index}: Duplicate Entity ID '{entity_id}'."
+                f"Entity record {index}: "
+                f"Duplicate Entity ID '{entity_id}'."
             )
 
         else:
 
             entity_ids.add(normalized_id)
 
-    
-    # Count valid Tree root relationships.
+    # ------------------------------------------------
+    # 2. Validate Relationship IDs and references.
+    # ------------------------------------------------
+
     root_relationship_count = 0
 
-    # Validate each relationship.
     for index, relationship in enumerate(relationships, start=1):
 
         from_id = relationship["from_id"]
@@ -991,68 +995,59 @@ def validate_hierarchy_data(extracted_data, config):
         from_missing = is_missing_identifier(from_id)
         to_missing = is_missing_identifier(to_id)
 
-        # TREE: A missing endpoint can represent a root.
-        if hierarchy_type == "TREE" and (from_missing or to_missing):
+        # TREE can have a root record with one missing endpoint.
+        if hierarchy_type == "TREE":
 
-            # Both IDs missing is invalid.
             if from_missing and to_missing:
 
                 errors.append(
                     f"Relationship record {index}: "
-                    "Both From ID and To ID are missing."
+                    "Both relationship endpoints are missing."
                 )
 
-            else:
+            elif from_missing or to_missing:
 
                 root_relationship_count += 1
 
-                # The present ID must exist in entity records.
-                root_id = to_id if from_missing else from_id
+        else:
 
-                if normalize_identifier(root_id) not in entity_ids:
+            if from_missing:
 
-                    errors.append(
-                        f"Relationship record {index}: "
-                        f"Root ID '{root_id}' does not exist."
-                    )
+                errors.append(
+                    f"Relationship record {index}: From ID is missing."
+                )
 
-            # Do not validate a root row as a normal relationship.
-            continue
+            if to_missing:
 
-        # Non-TREE relationships require both IDs.
-        if from_missing:
+                errors.append(
+                    f"Relationship record {index}: To ID is missing."
+                )
 
-            errors.append(
-                f"Relationship record {index}: From ID is missing."
-            )
-
-        if to_missing:
-
-            errors.append(
-                f"Relationship record {index}: To ID is missing."
-            )
-
-        # Check whether From ID exists.
+        # Validate From ID reference.
         if not from_missing:
 
-            if normalize_identifier(from_id) not in entity_ids:
+            normalized_from = normalize_identifier(from_id)
+
+            if normalized_from not in entity_ids:
 
                 errors.append(
                     f"Relationship record {index}: "
                     f"From ID '{from_id}' does not exist."
                 )
 
-        # Check whether To ID exists.
+        # Validate To ID reference.
         if not to_missing:
 
-            if normalize_identifier(to_id) not in entity_ids:
+            normalized_to = normalize_identifier(to_id)
+
+            if normalized_to not in entity_ids:
 
                 errors.append(
                     f"Relationship record {index}: "
                     f"To ID '{to_id}' does not exist."
                 )
 
-        # Check for self-referencing relationships.
+        # Check self-referencing relationships.
         if not from_missing and not to_missing:
 
             if normalize_identifier(from_id) == normalize_identifier(to_id):
@@ -1062,18 +1057,44 @@ def validate_hierarchy_data(extracted_data, config):
                     f"Self-reference found for ID '{from_id}'."
                 )
 
-        # Check for self-referencing relationships.
-        if not from_missing and not to_missing:
+    # ------------------------------------------------
+    # 3. Check duplicate relationships.
+    # ------------------------------------------------
 
-            if normalize_identifier(from_id) == normalize_identifier(to_id):
+    seen_relationships = set()
 
-                errors.append(
-                    f"Relationship record {index}: "
-                    f"Self-reference found for ID '{from_id}'."
-                )
-      
-    
-    # Apply the one-parent rule only to TREE hierarchies.
+    for index, relationship in enumerate(relationships, start=1):
+
+        from_id = relationship["from_id"]
+        to_id = relationship["to_id"]
+
+        # Skip records with missing endpoints.
+        if (
+            is_missing_identifier(from_id)
+            or is_missing_identifier(to_id)
+        ):
+            continue
+
+        from_id = normalize_identifier(from_id)
+        to_id = normalize_identifier(to_id)
+
+        relationship_key = (from_id, to_id)
+
+        if relationship_key in seen_relationships:
+
+            errors.append(
+                f"Duplicate relationship at record {index}: "
+                f"{from_id} -> {to_id}"
+            )
+
+        else:
+
+            seen_relationships.add(relationship_key)
+
+    # ------------------------------------------------
+    # 4. Validate strict TREE one-parent rule.
+    # ------------------------------------------------
+
     if hierarchy_type == "TREE":
 
         # Identify relationship direction for each source.
@@ -1089,18 +1110,36 @@ def validate_hierarchy_data(extracted_data, config):
             from_missing = is_missing_identifier(from_id)
             to_missing = is_missing_identifier(to_id)
 
-            # Missing From means From is the parent column.
             if from_missing and not to_missing:
-                source_directions[source_name] = "FROM_PARENT"
 
-            # Missing To means To is the parent column.
+                direction = "FROM_PARENT"
+
             elif to_missing and not from_missing:
-                source_directions[source_name] = "TO_PARENT"
 
-        # Store the parent assigned to each child.
+                direction = "TO_PARENT"
+
+            else:
+
+                continue
+
+            # Check whether a source has conflicting directions.
+            if source_name in source_directions:
+
+                if source_directions[source_name] != direction:
+
+                    errors.append(
+                        f"TREE validation error: "
+                        f"Inconsistent relationship direction "
+                        f"in source '{source_name}'."
+                    )
+
+            else:
+
+                source_directions[source_name] = direction
+
+        # Store the parent of each child.
         child_parent_map = {}
 
-        # Check every relationship.
         for relationship in relationships:
 
             source_name = relationship["relationship_source"]
@@ -1108,20 +1147,17 @@ def validate_hierarchy_data(extracted_data, config):
             from_id = relationship["from_id"]
             to_id = relationship["to_id"]
 
-            # Skip root records and missing identifiers.
             if (
                 is_missing_identifier(from_id)
                 or is_missing_identifier(to_id)
             ):
                 continue
 
-            # Get the direction identified for this source.
             direction = source_directions.get(
                 source_name,
                 "FROM_PARENT"
             )
 
-            # Identify parent and child according to direction.
             if direction == "TO_PARENT":
 
                 child_id = normalize_identifier(from_id)
@@ -1132,7 +1168,7 @@ def validate_hierarchy_data(extracted_data, config):
                 parent_id = normalize_identifier(from_id)
                 child_id = normalize_identifier(to_id)
 
-            # Check whether this child already has a different parent.
+            # Check whether the child already has a parent.
             if child_id in child_parent_map:
 
                 existing_parent = child_parent_map[child_id]
@@ -1140,73 +1176,139 @@ def validate_hierarchy_data(extracted_data, config):
                 if existing_parent != parent_id:
 
                     errors.append(
-                        f"TREE validation error: Child '{child_id}' "
-                        f"has multiple parents: '{existing_parent}' "
-                        f"and '{parent_id}'. "
+                        f"TREE validation error: "
+                        f"Child '{child_id}' has multiple parents: "
+                        f"'{existing_parent}' and '{parent_id}'. "
                         "Each child can have only one parent."
                     )
 
             else:
 
-                # Save the child's first parent.
                 child_parent_map[child_id] = parent_id
 
+        # ------------------------------------------------
+        # 5. Detect circular relationships in TREE.
+        # ------------------------------------------------
 
-    # Check for duplicate relationships.
-    seen_relationships = set()
+        # Create a parent-to-child graph.
+        tree_graph = {}
 
-    for index, relationship in enumerate(relationships, start=1):
+        for relationship in relationships:
 
-        from_id = normalize_identifier(relationship["from_id"])
-        to_id = normalize_identifier(relationship["to_id"])
+            source_name = relationship["relationship_source"]
 
-        # Skip relationships with missing identifiers.
-        if from_id is None or to_id is None:
-            continue
+            from_id = relationship["from_id"]
+            to_id = relationship["to_id"]
 
-        # Create a unique key for the relationship pair.
-        relationship_key = (from_id, to_id)
+            if (
+                is_missing_identifier(from_id)
+                or is_missing_identifier(to_id)
+            ):
+                continue
 
-        # Report duplicate relationship pairs.
-        if relationship_key in seen_relationships:
-
-            errors.append(
-                f"Duplicate relationship detected at record {index}: "
-                f"{from_id} -> {to_id}"
+            direction = source_directions.get(
+                source_name,
+                "FROM_PARENT"
             )
 
-        else:
+            if direction == "TO_PARENT":
 
-            seen_relationships.add(relationship_key)
+                child_id = normalize_identifier(from_id)
+                parent_id = normalize_identifier(to_id)
 
-    # Check for circular ownership relationships.
+            else:
+
+                parent_id = normalize_identifier(from_id)
+                child_id = normalize_identifier(to_id)
+
+            # Only use valid entity references.
+            if parent_id not in entity_ids or child_id not in entity_ids:
+                continue
+
+            if parent_id not in tree_graph:
+
+                tree_graph[parent_id] = []
+
+            tree_graph[parent_id].append(child_id)
+
+        # Track visited entities and current traversal path.
+        visited = set()
+        current_path = set()
+
+        def detect_tree_cycle(entity_id):
+
+            # Entity already exists in current path.
+            if entity_id in current_path:
+                return True
+
+            # Entity was already completely checked.
+            if entity_id in visited:
+                return False
+
+            visited.add(entity_id)
+            current_path.add(entity_id)
+
+            # Check all children.
+            for child_id in tree_graph.get(entity_id, []):
+
+                if detect_tree_cycle(child_id):
+                    return True
+
+            current_path.remove(entity_id)
+
+            return False
+
+        # Check every entity in the TREE graph.
+        all_tree_entities = set(tree_graph.keys())
+
+        for children in tree_graph.values():
+
+            all_tree_entities.update(children)
+
+        for entity_id in all_tree_entities:
+
+            if detect_tree_cycle(entity_id):
+
+                errors.append(
+                    "TREE validation error: "
+                    "Circular relationship detected. "
+                    "TREE hierarchy cannot contain cycles."
+                )
+
+                break
+
+    # ------------------------------------------------
+    # 6. Check circular OWNERSHIP relationships.
+    # ------------------------------------------------
+
     if hierarchy_type == "OWNERSHIP":
 
         ownership_graph = {}
 
-        # Build owner-to-owned graph.
         for relationship in relationships:
 
             from_id = relationship["from_id"]
             to_id = relationship["to_id"]
 
-            if is_missing_identifier(from_id) or is_missing_identifier(to_id):
+            if (
+                is_missing_identifier(from_id)
+                or is_missing_identifier(to_id)
+            ):
                 continue
 
             owner_id = normalize_identifier(from_id)
             owned_id = normalize_identifier(to_id)
 
             if owner_id not in ownership_graph:
+
                 ownership_graph[owner_id] = []
 
             ownership_graph[owner_id].append(owned_id)
 
-        # Track visited entities and current traversal path.
         visited = set()
         recursion_path = set()
 
-        # Detect circular paths.
-        def has_cycle(entity_id):
+        def has_ownership_cycle(entity_id):
 
             if entity_id in recursion_path:
                 return True
@@ -1219,17 +1321,16 @@ def validate_hierarchy_data(extracted_data, config):
 
             for connected_id in ownership_graph.get(entity_id, []):
 
-                if has_cycle(connected_id):
+                if has_ownership_cycle(connected_id):
                     return True
 
             recursion_path.remove(entity_id)
 
             return False
 
-        # Check every entity in the ownership graph.
         for entity_id in ownership_graph:
 
-            if has_cycle(entity_id):
+            if has_ownership_cycle(entity_id):
 
                 errors.append(
                     "Circular ownership relationship detected."
@@ -1237,40 +1338,37 @@ def validate_hierarchy_data(extracted_data, config):
 
                 break
 
-    # Validate ownership percentages.
+    # ------------------------------------------------
+    # 7. Validate OWNERSHIP percentages.
+    # ------------------------------------------------
+
     if hierarchy_type == "OWNERSHIP":
 
         percentage_values = []
 
-        percentage_column = None
+        for index, relationship in enumerate(relationships, start=1):
 
-        # Find the configured ownership percentage attribute.
-        for attribute in config["relationship_configuration"]["relationship_attributes"]:
+            attributes = relationship.get("attributes", {})
 
-            if "percentage" in attribute.lower():
+            # Find percentage attributes in this relationship source.
+            percentage_attributes = [
+                key for key in attributes
+                if "percentage" in key.lower()
+            ]
 
-                percentage_column = attribute
-                break
+            for percentage_column in percentage_attributes:
 
-        # Validate only when a percentage attribute is configured.
-        if percentage_column is not None:
+                percentage = attributes.get(percentage_column)
 
-            for index, relationship in enumerate(relationships, start=1):
-
-                percentage = relationship["attributes"].get(
-                    percentage_column
-                )
-
-                # Check for missing percentage.
                 if percentage is None:
 
                     errors.append(
                         f"Relationship record {index}: "
                         "Ownership percentage is missing."
                     )
+
                     continue
 
-                # Check whether percentage is numeric.
                 try:
 
                     percentage = float(percentage)
@@ -1281,37 +1379,41 @@ def validate_hierarchy_data(extracted_data, config):
                         f"Relationship record {index}: "
                         "Ownership percentage must be numeric."
                     )
+
                     continue
 
-                # Check percentage range.
                 if percentage < 0 or percentage > 100:
 
                     errors.append(
                         f"Relationship record {index}: "
                         f"Invalid ownership percentage '{percentage}'."
                     )
+
                     continue
 
                 percentage_values.append(percentage)
 
-            # Check whether percentage formats are mixed.
-            has_decimal_format = any(
-                0 < value < 1 for value in percentage_values
+        # Check percentage format consistency.
+        has_decimal_format = any(
+            0 < value < 1 for value in percentage_values
+        )
+
+        has_whole_number_format = any(
+            value > 1 for value in percentage_values
+        )
+
+        if has_decimal_format and has_whole_number_format:
+
+            errors.append(
+                "Ownership percentages use mixed formats. "
+                "Use either decimal format (0.6) or "
+                "whole-number format (60)."
             )
 
-            has_whole_number_format = any(
-                value > 1 for value in percentage_values
-            )
+    # ------------------------------------------------
+    # 8. Prepare final validation report.
+    # ------------------------------------------------
 
-            if has_decimal_format and has_whole_number_format:
-
-                errors.append(
-                    "Ownership percentages use mixed formats. "
-                    "Use either decimal format (0.6) or "
-                    "whole-number format (60)."
-                )
-
-    # Prepare the final validation report.
     validation_report = {
 
         "is_valid": len(errors) == 0,
@@ -1329,7 +1431,6 @@ def validate_hierarchy_data(extracted_data, config):
     }
 
     return validation_report
-
 
 
 def process_tree_hierarchy(entities, relationships):
@@ -1466,6 +1567,40 @@ def process_tree_hierarchy(entities, relationships):
         "roots": roots,
         "nodes": nodes
     }
+
+# ============================================================
+# GROUP HIERARCHY PROCESSING
+# ============================================================
+
+def process_group_hierarchy(extracted_data, config):
+
+    entities = extracted_data["entities"]
+    relationships = extracted_data["relationships"]
+
+    # Create a node for every entity
+    nodes = {}
+
+    for entity in entities:
+        entity_id = entity["entity_id"]
+
+        nodes[entity_id] = {
+            "entity_id": entity_id,
+            "entity_source": entity["entity_source"],
+            "source_record": entity["source_record"],
+            "members": []
+        }
+
+    # Connect related entities into groups
+    for relationship in relationships:
+
+        from_id = relationship["from_id"]
+        to_id = relationship["to_id"]
+
+        if from_id in nodes and to_id in nodes:
+
+            nodes[from_id]["members"].append(nodes[to_id])
+
+    return nodes
 
 
 def process_ownership_hierarchy(entities, relationships):
